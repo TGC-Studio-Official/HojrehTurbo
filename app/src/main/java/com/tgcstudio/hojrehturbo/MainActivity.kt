@@ -27,7 +27,7 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(isSearching) {
                 if (isSearching) {
-                    delay(5000L)
+                    delay(12000L) // Wait 12 seconds for 2nd phone before falling back to bots
                     if (isSearching) {
                         isSearching = false
                         isBotMatch = true
