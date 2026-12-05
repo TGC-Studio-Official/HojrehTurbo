@@ -232,8 +232,8 @@ fun GameplayScreen(
             val assetName = "fruit_${fruit.type.baseName}_${if (fruit.isRotten) "rotten" else "good"}"
             Box(
                 modifier = Modifier
-                    .offset(x = screenWidth * fruit.xFraction - 32.dp, y = screenHeight * fruit.yFraction)
-                    .size(64.dp)
+                    .offset(x = screenWidth * fruit.xFraction - 22.dp, y = screenHeight * fruit.yFraction)
+                    .size(44.dp)
                     .clickable {
                         if (!fruit.isRotten) {
                             val earnedPts = fruit.type.tier.points
@@ -349,7 +349,7 @@ fun GameplayScreen(
                 Box(
                     modifier = Modifier
                         .offset(x = screenWidth * curX - 28.dp, y = screenHeight * curY)
-                        .size(56.dp)
+                        .size(40.dp)
                         .scale(curScale)
                         .rotate(curRotation)
                 ) {
