@@ -11,12 +11,14 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 class HaioClient(
+    hostAndPort: String = "10.234.184.90:3000",
     private val onMatchFound: (isBotMatch: Boolean, roomId: String) -> Unit,
     private val onOpponentEvent: (enemyIndex: Int, score: Int, rotten: Int) -> Unit,
     private val onReceiveRotten: () -> Unit,
-    private val onStatusError: (String) -> Unit = {}
+    private val onStatusChanged: (String) -> Unit = {}
 ) {
-    private val serverUrl = "ws://10.234.184.90:3000"
+    private val cleanHost = hostAndPort.removePrefix("ws://").removePrefix("wss://").trim()
+    private val serverUrl = "ws://$cleanHost"
     private val mainHandler = Handler(Looper.getMainLooper())
     private val client = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
@@ -25,10 +27,17 @@ class HaioClient(
     private var webSocket: WebSocket? = null
 
     fun findMatch(playerName: String) {
-        val request = Request.Builder().url(serverUrl).build()
+        mainHandler.post { onStatusChanged("در حال اتصال به $cleanHost ...") }
+        val request = try {
+            Request.Builder().url(serverUrl).build()
+        } catch (e: Exception) {
+            mainHandler.post { onStatusChanged("آدرس سرور نامعتبر: $cleanHost") }
+            return
+        }
+
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                mainHandler.post { onStatusError("Connected! Waiting for P2...") }
+                mainHandler.post { onStatusChanged("متصل شد! در انتظار حریف دوم...") }
                 val payload = JSONObject().apply {
                     put("type", "JOIN_QUEUE")
                     put("name", playerName)
@@ -57,7 +66,7 @@ class HaioClient(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                mainHandler.post { onStatusError("Net err: ${t.message ?: "unreachable"}") }
+                mainHandler.post { onStatusChanged("عدم اتصال ($cleanHost): ${t.message ?: "بررسی IP/فایروال"}") }
             }
         })
     }

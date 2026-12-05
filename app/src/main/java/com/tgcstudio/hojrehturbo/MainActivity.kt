@@ -1,5 +1,6 @@
 package com.tgcstudio.hojrehturbo
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -19,12 +20,18 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val profileStore = PlayerProfileStore(this)
+        val netPrefs = getSharedPreferences("hojreh_net_prefs", Context.MODE_PRIVATE)
 
         setContent {
             var showSplash by remember { mutableStateOf(true) }
             var isLoggedIn by remember { mutableStateOf(profileStore.isLoggedIn()) }
             var profile by remember { mutableStateOf(profileStore.loadProfile()) }
             val scope = rememberCoroutineScope()
+
+            var serverHost by remember {
+                mutableStateOf(netPrefs.getString("server_host", "10.234.184.90:3000") ?: "10.234.184.90:3000")
+            }
+            var searchStatus by remember { mutableStateOf("") }
 
             var inGame by remember { mutableStateOf(false) }
             var isSearching by remember { mutableStateOf(false) }
@@ -60,6 +67,12 @@ class MainActivity : ComponentActivity() {
             } else if (!inGame) {
                 MainMenuScreen(
                     isSearching = isSearching,
+                    searchStatus = searchStatus,
+                    serverHost = serverHost,
+                    onServerHostChanged = { newHost ->
+                        serverHost = newHost
+                        netPrefs.edit().putString("server_host", newHost).apply()
+                    },
                     profile = profile,
                     onToggleGender = {
                         val nextGender = if (profile.gender == PlayerGender.MALE) PlayerGender.FEMALE else PlayerGender.MALE
@@ -70,9 +83,11 @@ class MainActivity : ComponentActivity() {
                     },
                     onPlayClicked = {
                         isSearching = true
+                        searchStatus = ""
                         incomingOpponentState = null
                         incomingRottenTick = 0
                         val client = HaioClient(
+                            hostAndPort = serverHost,
                             onMatchFound = { botFallback, _ ->
                                 isBotMatch = botFallback
                                 isTwoPlayerTest = botFallback
@@ -84,6 +99,9 @@ class MainActivity : ComponentActivity() {
                             },
                             onReceiveRotten = {
                                 incomingRottenTick++
+                            },
+                            onStatusChanged = { status ->
+                                searchStatus = status
                             }
                         )
                         haioClient = client

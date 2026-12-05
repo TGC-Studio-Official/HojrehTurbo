@@ -1,5 +1,6 @@
 package com.tgcstudio.hojrehturbo.ui
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.animation.core.Animatable
@@ -9,13 +10,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -32,6 +34,9 @@ import kotlinx.coroutines.delay
 @Composable
 fun MainMenuScreen(
     isSearching: Boolean,
+    searchStatus: String,
+    serverHost: String,
+    onServerHostChanged: (String) -> Unit,
     profile: PlayerProfileData,
     onToggleGender: () -> Unit,
     onPlayClicked: () -> Unit
@@ -41,6 +46,9 @@ fun MainMenuScreen(
     val levelProgress = ProgressionSystem.creditsIntoCurrentLevel(profile.totalCredits)
     val levelTarget = ProgressionSystem.creditsRequiredForNextLevel(level)
     val progressFraction = (levelProgress.toFloat() / levelTarget).coerceIn(0f, 1f)
+
+    var showServerDialog by remember { mutableStateOf(false) }
+    var tempHostInput by remember(serverHost) { mutableStateOf(serverHost) }
 
     val context = LocalContext.current
     val walkFrames = remember {
@@ -82,7 +90,6 @@ fun MainMenuScreen(
         }
     }
 
-    // Hammered copper & turquoise bazaar palette
     val copperBorderBrush = Brush.horizontalGradient(
         listOf(Color(0xFF8C5327), Color(0xFFD99B52), Color(0xFF9E6131))
     )
@@ -102,7 +109,6 @@ fun MainMenuScreen(
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Section: Row 1 (4 top icons) + Side Columns (Left: Ledger & Shop | Right: Loan on top, About Us below)
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -111,7 +117,9 @@ fun MainMenuScreen(
                 ) {
                     TransparentHudIcon("ic_ads", "تبلیغ", size = 66.dp)
                     TransparentHudIcon("ic_ranking", "رتبه", size = 66.dp)
-                    TransparentHudIcon("ic_settings", "تنظیمات", size = 66.dp)
+                    TransparentHudIcon("ic_settings", "تنظیمات", size = 66.dp) {
+                        showServerDialog = true
+                    }
                     TransparentHudIcon("ic_info", "راهنما", size = 66.dp)
                 }
 
@@ -122,13 +130,28 @@ fun MainMenuScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top
                 ) {
-                    // Left Side Column: Ledger + Shop
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         TransparentHudIcon("ic_ledger", "دفترکل", size = 62.dp)
                         TransparentHudIcon("ic_shop", "فروشگاه", size = 62.dp)
                     }
 
-                    // Right Side Column: Loan on top, About Us directly underneath
+                    // Server IP indicator pill (tap Settings or this badge to edit server IP without rebuilding)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xBB183F42))
+                            .border(1.dp, Color(0xFFD99B52), RoundedCornerShape(10.dp))
+                            .clickable { showServerDialog = true }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "IP: $serverHost",
+                            color = Color(0xFFFFE0B2),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         TransparentHudIcon("ic_loan", "وام بازار", size = 62.dp)
                         TransparentHudIcon("ic_old_about", "درباره ما", size = 62.dp)
@@ -136,18 +159,18 @@ fun MainMenuScreen(
                 }
             }
 
-            // Center Play Banner
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
                 if (isSearching) {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .clip(RoundedCornerShape(18.dp))
                             .background(panelBgBrush)
                             .border(2.dp, copperBorderBrush, RoundedCornerShape(18.dp))
-                            .padding(horizontal = 24.dp, vertical = 14.dp)
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
                             text = "در حال جستجوی حریف...",
@@ -155,6 +178,14 @@ fun MainMenuScreen(
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
+                        if (searchStatus.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = searchStatus,
+                                color = Color(0xFF80CBC4),
+                                fontSize = 12.sp
+                            )
+                        }
                     }
                 } else {
                     AssetImage(
@@ -168,7 +199,6 @@ fun MainMenuScreen(
                 }
             }
 
-            // Lower Section: Shagerd + Daily Bonus & Boosters + Copper-Styled Bottom Profile & Credit Bar
             Column(modifier = Modifier.fillMaxWidth()) {
                 Box(
                     modifier = Modifier
@@ -183,7 +213,8 @@ fun MainMenuScreen(
                                 .align(Alignment.BottomCenter)
                                 .offset(x = walkOffsetX.value.dp)
                                 .size(190.dp),
-                            contentScale = ContentScale.Fit
+                            contentScale = ContentScale.Fit,
+                            filterQuality = FilterQuality.High
                         )
                     } else {
                         AssetImage(
@@ -247,7 +278,6 @@ fun MainMenuScreen(
                             )
                         }
 
-                        // Hammered Copper & Turquoise Credit Bar matching UI medallions
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -258,7 +288,6 @@ fun MainMenuScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                // Custom Copper Progress Track
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -299,6 +328,44 @@ fun MainMenuScreen(
                     }
                 }
             }
+        }
+
+        if (showServerDialog) {
+            AlertDialog(
+                onDismissRequest = { showServerDialog = false },
+                containerColor = Color(0xFF183F42),
+                title = { Text("تنظیم آدرس سرور بازی (IP:Port)", color = Color(0xFFFFE0B2)) },
+                text = {
+                    OutlinedTextField(
+                        value = tempHostInput,
+                        onValueChange = { tempHostInput = it },
+                        singleLine = true,
+                        label = { Text("مثال: 10.234.184.90:3000", color = Color.White) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color(0xFFD99B52),
+                            unfocusedBorderColor = Color(0xFF80CBC4)
+                        )
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            onServerHostChanged(tempHostInput.trim())
+                            showServerDialog = false
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD99B52))
+                    ) {
+                        Text("ذخیره", color = Color(0xFF1B1B1B), fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showServerDialog = false }) {
+                        Text("انصراف", color = Color.White)
+                    }
+                }
+            )
         }
     }
 }
