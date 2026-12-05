@@ -13,11 +13,13 @@ import java.util.concurrent.TimeUnit
 class HaioClient(
     private val onMatchFound: (isBotMatch: Boolean, roomId: String) -> Unit,
     private val onOpponentEvent: (enemyIndex: Int, score: Int, rotten: Int) -> Unit,
-    private val onReceiveRotten: () -> Unit
+    private val onReceiveRotten: () -> Unit,
+    private val onStatusError: (String) -> Unit = {}
 ) {
     private val serverUrl = "ws://10.234.184.90:3000"
     private val mainHandler = Handler(Looper.getMainLooper())
     private val client = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
     private var webSocket: WebSocket? = null
@@ -26,6 +28,7 @@ class HaioClient(
         val request = Request.Builder().url(serverUrl).build()
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                mainHandler.post { onStatusError("Connected! Waiting for P2...") }
                 val payload = JSONObject().apply {
                     put("type", "JOIN_QUEUE")
                     put("name", playerName)
@@ -51,6 +54,10 @@ class HaioClient(
                         mainHandler.post { onReceiveRotten() }
                     }
                 }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                mainHandler.post { onStatusError("Net err: ${t.message ?: "unreachable"}") }
             }
         })
     }
