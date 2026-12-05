@@ -9,12 +9,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -40,12 +40,14 @@ fun MainMenuScreen(
     val bazaarTitle = BazaarTitle.fromLevel(level).getTitle(profile.gender)
     val levelProgress = ProgressionSystem.creditsIntoCurrentLevel(profile.totalCredits)
     val levelTarget = ProgressionSystem.creditsRequiredForNextLevel(level)
+    val progressFraction = (levelProgress.toFloat() / levelTarget).coerceIn(0f, 1f)
 
     val context = LocalContext.current
     val walkFrames = remember {
         val walkId = context.resources.getIdentifier("shagerd_lvl1_walk", "drawable", context.packageName)
         if (walkId != 0) {
-            val sheet = BitmapFactory.decodeResource(context.resources, walkId)
+            val opts = BitmapFactory.Options().apply { inScaled = false }
+            val sheet = BitmapFactory.decodeResource(context.resources, walkId, opts)
             if (sheet != null) {
                 val cols = 10
                 val rows = 7
@@ -63,7 +65,6 @@ fun MainMenuScreen(
 
     var isWalkingIn by remember { mutableStateOf(walkFrames.isNotEmpty()) }
     var currentWalkFrame by remember { mutableStateOf(0) }
-    // Character faces RIGHT in the sprite sheet -> walk from LEFT (-165dp) to CENTER (0dp)
     val walkOffsetX = remember { Animatable(if (walkFrames.isNotEmpty()) -165f else 0f) }
 
     LaunchedEffect(walkFrames) {
@@ -81,6 +82,17 @@ fun MainMenuScreen(
         }
     }
 
+    // Hammered copper & turquoise bazaar palette
+    val copperBorderBrush = Brush.horizontalGradient(
+        listOf(Color(0xFF8C5327), Color(0xFFD99B52), Color(0xFF9E6131))
+    )
+    val copperFillBrush = Brush.horizontalGradient(
+        listOf(Color(0xFFA6632E), Color(0xFFE0A458), Color(0xFFB87333))
+    )
+    val panelBgBrush = Brush.verticalGradient(
+        listOf(Color(0xEE183F42), Color(0xEE0F292B))
+    )
+
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF2B1B12))) {
         AssetImage(name = "bg_main_menu", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
 
@@ -90,7 +102,7 @@ fun MainMenuScreen(
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Section: Row 1 (4 top icons) + Side Columns (Ledger/Shop on Left, About/Loan on Right)
+            // Top Section: Row 1 (4 top icons) + Side Columns (Left: Ledger & Shop | Right: Loan on top, About Us below)
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -110,21 +122,21 @@ fun MainMenuScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top
                 ) {
-                    // Left Side Column: Ledger + Shop underneath
+                    // Left Side Column: Ledger + Shop
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         TransparentHudIcon("ic_ledger", "دفترکل", size = 62.dp)
                         TransparentHudIcon("ic_shop", "فروشگاه", size = 62.dp)
                     }
 
-                    // Right Side Column: About + Loan underneath
+                    // Right Side Column: Loan on top, About Us directly underneath
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TransparentHudIcon("ic_old_about", "درباره ما", size = 62.dp)
                         TransparentHudIcon("ic_loan", "وام بازار", size = 62.dp)
+                        TransparentHudIcon("ic_old_about", "درباره ما", size = 62.dp)
                     }
                 }
             }
 
-            // Center Play Banner: Well-proportioned size
+            // Center Play Banner
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
@@ -133,13 +145,13 @@ fun MainMenuScreen(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(18.dp))
-                            .background(Color(0xDD183C3E))
-                            .border(2.dp, Color(0xFFD4A253), RoundedCornerShape(18.dp))
+                            .background(panelBgBrush)
+                            .border(2.dp, copperBorderBrush, RoundedCornerShape(18.dp))
                             .padding(horizontal = 24.dp, vertical = 14.dp)
                     ) {
                         Text(
                             text = "در حال جستجوی حریف...",
-                            color = Color(0xFFFFD54F),
+                            color = Color(0xFFFFE0B2),
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -156,7 +168,7 @@ fun MainMenuScreen(
                 }
             }
 
-            // Lower Section: Balanced Shagerd flanked by Daily Bonus & Boosters + Bottom Avatar & Persian Title/Name Bar
+            // Lower Section: Shagerd + Daily Bonus & Boosters + Copper-Styled Bottom Profile & Credit Bar
             Column(modifier = Modifier.fillMaxWidth()) {
                 Box(
                     modifier = Modifier
@@ -222,42 +234,51 @@ fun MainMenuScreen(
                         ) {
                             Text(
                                 text = "$bazaarTitle • ${profile.username}",
-                                color = Color(0xFFFFE082),
+                                color = Color(0xFFF3C68F),
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
                                 maxLines = 1
                             )
                             Text(
                                 text = "سطح $level",
-                                color = Color.White,
+                                color = Color(0xFFFFE0B2),
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp
                             )
                         }
 
+                        // Hammered Copper & Turquoise Credit Bar matching UI medallions
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xDD2B1810))
-                                .border(1.5.dp, Color(0xFFD4A253), RoundedCornerShape(14.dp))
+                                .background(panelBgBrush)
+                                .border(2.dp, copperBorderBrush, RoundedCornerShape(14.dp))
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                LinearProgressIndicator(
-                                    progress = { (levelProgress.toFloat() / levelTarget).coerceIn(0f, 1f) },
+                                // Custom Copper Progress Track
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(8.dp)
-                                        .clip(RoundedCornerShape(4.dp)),
-                                    color = Color(0xFFFFB300),
-                                    trackColor = Color(0x44FFFFFF)
-                                )
-                                Spacer(Modifier.height(3.dp))
+                                        .height(10.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(Color(0xFF0A1D1F))
+                                        .border(1.dp, Color(0xFF8C5327), RoundedCornerShape(5.dp))
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(progressFraction)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(copperFillBrush)
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = "$levelProgress / $levelTarget اعتبار تا سطح ${level + 1}",
-                                    color = Color(0xFFD7CCC8),
+                                    color = Color(0xFFE6C8A0),
                                     fontSize = 10.sp
                                 )
                             }
@@ -265,11 +286,11 @@ fun MainMenuScreen(
                             Spacer(Modifier.width(10.dp))
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                AssetImage("ic_coin_pouch", modifier = Modifier.size(24.dp), fallbackLabel = "🪙")
+                                AssetImage("ic_coin_pouch", modifier = Modifier.size(26.dp), fallbackLabel = "🪙")
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     text = "${profile.totalCredits}",
-                                    color = Color(0xFFFFD54F),
+                                    color = Color(0xFFF3C68F),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp
                                 )
