@@ -1,63 +1,79 @@
 package com.tgcstudio.hojrehturbo.network
 
-import okhttp3.*
+import android.os.Handler
+import android.os.Looper
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 class HaioClient(
-    private val serverUrl: String = "ws://YOUR_HAIO_SERVER_IP:3000",
     private val onMatchFound: (isBotMatch: Boolean, roomId: String) -> Unit,
     private val onOpponentEvent: (enemyIndex: Int, score: Int, rotten: Int) -> Unit,
     private val onReceiveRotten: () -> Unit
 ) {
-    private val client = OkHttpClient()
-    private var socket: WebSocket? = null
+    private val serverUrl = "ws://10.234.184.90:3000"
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val client = OkHttpClient.Builder()
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+    private var webSocket: WebSocket? = null
 
     fun findMatch(playerName: String) {
         val request = Request.Builder().url(serverUrl).build()
-        socket = client.newWebSocket(request, object : WebSocketListener() {
+        webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                webSocket.send(JSONObject().apply {
+                val payload = JSONObject().apply {
                     put("type", "JOIN_QUEUE")
                     put("name", playerName)
-                }.toString())
+                }
+                webSocket.send(payload.toString())
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                val json = JSONObject(text)
-                when (json.optString("type")) {
-                    "MATCH_START" -> onMatchFound(json.optBoolean("isBotMatch", false), json.optString("roomId"))
-                    "OPPONENT_UPDATE" -> onOpponentEvent(
-                        json.optInt("enemyIndex"),
-                        json.optInt("score"),
-                        json.optInt("rotten")
-                    )
-                    "ATTACK_ROTTEN" -> onReceiveRotten()
+                val msg = JSONObject(text)
+                when (msg.optString("type")) {
+                    "MATCH_START" -> {
+                        val isBot = msg.optBoolean("isBotMatch", false)
+                        val roomId = msg.optString("roomId", "")
+                        mainHandler.post { onMatchFound(isBot, roomId) }
+                    }
+                    "OPPONENT_UPDATE" -> {
+                        val idx = msg.optInt("enemyIndex", 0)
+                        val score = msg.optInt("score", 0)
+                        val rotten = msg.optInt("rotten", 0)
+                        mainHandler.post { onOpponentEvent(idx, score, rotten) }
+                    }
+                    "ATTACK_ROTTEN" -> {
+                        mainHandler.post { onReceiveRotten() }
+                    }
                 }
-            }
-
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                // Server unreachable or offline -> fallback to AI Bot match immediately
-                onMatchFound(true, "offline_bot_room")
             }
         })
     }
 
-    fun sendThrowRotten(targetEnemyIndex: Int) {
-        socket?.send(JSONObject().apply {
-            put("type", "THROW_ROTTEN")
-            put("target", targetEnemyIndex)
-        }.toString())
-    }
-
     fun sendScoreUpdate(score: Int, rotten: Int) {
-        socket?.send(JSONObject().apply {
+        val payload = JSONObject().apply {
             put("type", "STATE_UPDATE")
             put("score", score)
             put("rotten", rotten)
-        }.toString())
+        }
+        webSocket?.send(payload.toString())
+    }
+
+    fun sendThrowRotten(targetIndex: Int) {
+        val payload = JSONObject().apply {
+            put("type", "THROW_ROTTEN")
+            put("target", targetIndex)
+        }
+        webSocket?.send(payload.toString())
     }
 
     fun close() {
-        socket?.close(1000, "Match ended")
+        webSocket?.close(1000, "Session ended")
+        webSocket = null
     }
 }
