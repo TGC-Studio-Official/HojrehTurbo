@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
@@ -25,7 +26,6 @@ import androidx.compose.ui.unit.sp
 import com.tgcstudio.hojrehturbo.game.*
 import com.tgcstudio.hojrehturbo.network.HaioClient
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlin.random.Random
 
 data class ThrownProjectile(
@@ -35,6 +35,13 @@ data class ThrownProjectile(
     val startY: Float,
     val targetX: Float,
     val targetY: Float
+)
+
+data class ScorePopup(
+    val id: Long,
+    val points: Int,
+    val xFraction: Float,
+    val yFraction: Float
 )
 
 @Composable
@@ -48,14 +55,14 @@ fun GameplayScreen(
     incomingRottenTick: Int,
     onSellFruitsAndExit: (earnedCredits: Int, matchScore: Int) -> Unit
 ) {
-    var me by remember { mutableStateOf(PlayerState("You (Hojreh)", isBot = false)) }
+    var me by remember { mutableStateOf(PlayerState("حجره شما", isBot = false)) }
     var leftEnemy by remember {
-        mutableStateOf(PlayerState(if (isBotMatch && !isTwoPlayerTest) "Bot Mirza" else "Opponent 1", isBot = isBotMatch && !isTwoPlayerTest))
+        mutableStateOf(PlayerState(if (isBotMatch && !isTwoPlayerTest) "میرزا (ربات)" else "حریف ۱", isBot = isBotMatch && !isTwoPlayerTest))
     }
     var rightEnemy by remember {
         mutableStateOf(
-            if (isTwoPlayerTest) PlayerState("Empty Slot", isBot = true, rottenCapacity = 100)
-            else PlayerState(if (isBotMatch) "Bot Karim" else "Opponent 2", isBot = isBotMatch)
+            if (isTwoPlayerTest) PlayerState("خالی", isBot = true, rottenCapacity = 100)
+            else PlayerState(if (isBotMatch) "کریم (ربات)" else "حریف ۲", isBot = isBotMatch)
         )
     }
 
@@ -64,6 +71,7 @@ fun GameplayScreen(
 
     var fruits by remember { mutableStateOf(listOf<FallingFruit>()) }
     var projectiles by remember { mutableStateOf(listOf<ThrownProjectile>()) }
+    var scorePopups by remember { mutableStateOf(listOf<ScorePopup>()) }
     var elapsedSeconds by remember { mutableStateOf(0) }
     var nextId by remember { mutableStateOf(1L) }
 
@@ -77,7 +85,6 @@ fun GameplayScreen(
         }
     }
 
-    // Incoming rotten fruit flies from top enemy card down into your Hojreh
     LaunchedEffect(incomingRottenTick) {
         if (incomingRottenTick > 0) {
             val randomRotten = "fruit_${FruitType.entries.random().baseName}_rotten"
@@ -100,9 +107,9 @@ fun GameplayScreen(
 
     val winnerText = remember(me, leftEnemy, rightEnemy, sessionCreditValue) {
         when {
-            me.isEliminated -> "Your Hojreh Overflowed!"
-            leftEnemy.isEliminated && rightEnemy.isEliminated -> "Victory! Last Hojreh Standing!"
-            sessionCreditValue >= 50 -> "Session Complete! Basket Full (50 CR Max)"
+            me.isEliminated -> "حجره شما پر از میوه گندیده شد!"
+            leftEnemy.isEliminated && rightEnemy.isEliminated -> "پیروزی! حجره شما پابرجا ماند!"
+            sessionCreditValue >= 50 -> "پایان دست! سبد پر شد (سقف ۵۰ اعتبار)"
             else -> null
         }
     }
@@ -207,7 +214,7 @@ fun GameplayScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             PlayerHudCard(leftEnemy, Modifier.weight(1f), accent = Color(0xFFE57373))
-            PlayerHudCard(me, Modifier.weight(1.15f), accent = Color(0xFFFFD54F), extraInfo = "$sessionCreditValue/50 CR")
+            PlayerHudCard(me, Modifier.weight(1.15f), accent = Color(0xFFFFD54F), extraInfo = "$sessionCreditValue/50 اعتبار")
             if (!isTwoPlayerTest) {
                 PlayerHudCard(rightEnemy, Modifier.weight(1f), accent = Color(0xFF64B5F6))
             }
@@ -221,7 +228,6 @@ fun GameplayScreen(
             )
         }
 
-        // Falling fruits rendered cleanly with NO box background behind them
         fruits.forEach { fruit ->
             val assetName = "fruit_${fruit.type.baseName}_${if (fruit.isRotten) "rotten" else "good"}"
             Box(
@@ -230,8 +236,15 @@ fun GameplayScreen(
                     .size(64.dp)
                     .clickable {
                         if (!fruit.isRotten) {
-                            me = me.copy(score = me.score + fruit.type.tier.points)
+                            val earnedPts = fruit.type.tier.points
+                            me = me.copy(score = me.score + earnedPts)
                             gatheredBasket[fruit.type] = (gatheredBasket[fruit.type] ?: 0) + 1
+                            scorePopups = scorePopups + ScorePopup(
+                                id = nextId++,
+                                points = earnedPts,
+                                xFraction = fruit.xFraction,
+                                yFraction = fruit.yFraction
+                            )
                         } else {
                             me = me.copy(rottenCapacity = (me.rottenCapacity + 12).coerceAtMost(100))
                         }
@@ -295,7 +308,30 @@ fun GameplayScreen(
             }
         }
 
-        // Flying spinning rotten fruit projectiles
+        // Floating +Score popups when healthy fruits are tapped
+        scorePopups.forEach { popup ->
+            key(popup.id) {
+                val anim = remember { Animatable(0f) }
+                LaunchedEffect(popup.id) {
+                    anim.animateTo(1f, animationSpec = tween(durationMillis = 650))
+                    scorePopups = scorePopups.filterNot { it.id == popup.id }
+                }
+                val t = anim.value
+                val floatY = (popup.yFraction - 0.08f * t).coerceAtLeast(0.02f)
+                val fadeAlpha = (1f - t).coerceIn(0f, 1f)
+
+                Text(
+                    text = "+${popup.points}",
+                    color = Color(0xFFFFEA00),
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier
+                        .offset(x = screenWidth * popup.xFraction - 16.dp, y = screenHeight * floatY)
+                        .alpha(fadeAlpha)
+                )
+            }
+        }
+
         projectiles.forEach { proj ->
             key(proj.id) {
                 val progress = remember { Animatable(0f) }
@@ -304,7 +340,6 @@ fun GameplayScreen(
                     projectiles = projectiles.filterNot { it.id == proj.id }
                 }
                 val t = progress.value
-                // Parabolic arc trajectory + spin + shrink toward target HUD
                 val curX = proj.startX + (proj.targetX - proj.startX) * t
                 val arcLift = -0.10f * (4f * t * (1f - t))
                 val curY = proj.startY + (proj.targetY - proj.startY) * t + arcLift
@@ -326,7 +361,7 @@ fun GameplayScreen(
         AssetImage(
             name = if (me.rottenCapacity > 60) "shagerd_lvl1_ouch" else "shagerd_lvl1_idle",
             modifier = Modifier.align(Alignment.BottomCenter).size(115.dp).padding(bottom = 8.dp),
-            fallbackLabel = "Shagerd"
+            fallbackLabel = "شاگرد"
         )
 
         if (winnerText != null) {
@@ -350,11 +385,11 @@ fun GameplayScreen(
                 ) {
                     Text(winnerText, color = Color(0xFFFFD54F), fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(10.dp))
-                    Text("Match Score: ${me.score} pts", color = Color.White, fontSize = 16.sp)
-                    Text("Gathered Fruits: $totalFruitsCount (Cap: 50 CR)", color = Color(0xFFB2DFDB), fontSize = 14.sp)
+                    Text("امتیاز دست: ${me.score}", color = Color.White, fontSize = 16.sp)
+                    Text("میوه‌های جمع‌شده: $totalFruitsCount (سقف: ۵۰ اعتبار)", color = Color(0xFFB2DFDB), fontSize = 14.sp)
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = if (newLevel > oldLevel) "LEVEL UP! LVL $oldLevel → LVL $newLevel" else "Level $newLevel",
+                        text = if (newLevel > oldLevel) "ارتقای سطح! سطح $oldLevel ← سطح $newLevel" else "سطح فعلی: $newLevel",
                         color = Color(0xFFFFD54F),
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold
@@ -362,7 +397,7 @@ fun GameplayScreen(
                     Text("مقام: $newTitle", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(18.dp))
                     Button(onClick = { onSellFruitsAndExit(sessionCreditValue, me.score) }) {
-                        Text("Sell Fruits (+$sessionCreditValue Credits)")
+                        Text("فروش میوه‌ها (+$sessionCreditValue اعتبار)")
                     }
                 }
             }
@@ -380,7 +415,7 @@ fun PlayerHudCard(player: PlayerState, modifier: Modifier = Modifier, accent: Co
     ) {
         Text(player.name, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         Text(
-            text = if (extraInfo.isNotEmpty()) "Pts: ${player.score} • $extraInfo" else "Pts: ${player.score}",
+            text = if (extraInfo.isNotEmpty()) "امتیاز: ${player.score} • $extraInfo" else "امتیاز: ${player.score}",
             color = Color.White,
             fontSize = 11.sp,
             maxLines = 1

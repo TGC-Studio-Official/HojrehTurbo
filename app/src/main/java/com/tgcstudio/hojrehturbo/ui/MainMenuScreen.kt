@@ -2,6 +2,7 @@ package com.tgcstudio.hojrehturbo.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,7 +22,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tgcstudio.hojrehturbo.game.BazaarTitle
-import com.tgcstudio.hojrehturbo.game.PlayerGender
 import com.tgcstudio.hojrehturbo.game.PlayerProfileData
 import com.tgcstudio.hojrehturbo.game.ProgressionSystem
 
@@ -43,37 +43,50 @@ fun MainMenuScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 18.dp),
+                .padding(horizontal = 12.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Bar: Clean transparent UI icons without blue backgrounds
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TransparentHudIcon("ic_ads", "ADS", size = 64.dp)
-                TransparentHudIcon("ic_ranking", "RANK", size = 64.dp)
-                TransparentHudIcon("ic_settings", "SET", size = 64.dp)
-                TransparentHudIcon("ic_info", "INFO", size = 64.dp)
+            // Top Section: Row 1 (Ads, Ranking, Settings, Info) + Row 2 Side Corners (Ledger & About)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TransparentHudIcon("ic_ads", "تبلیغ", size = 66.dp)
+                    TransparentHudIcon("ic_ranking", "رتبه", size = 66.dp)
+                    TransparentHudIcon("ic_settings", "تنظیمات", size = 66.dp)
+                    TransparentHudIcon("ic_info", "راهنما", size = 66.dp)
+                }
+
+                Spacer(Modifier.height(6.dp))
+
+                // Side corner icons below top row: ic_ledger (left) and ic_about (right)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TransparentHudIcon("ic_ledger", "دفترکل", size = 64.dp)
+                    TransparentHudIcon("ic_about", "درباره ما", size = 64.dp)
+                }
             }
 
-            // Center-Middle Play Button: Large and clean without blue box background
+            // Center Play Banner: Wide ornate frame matching the reference mockup
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
                 if (isSearching) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(18.dp))
-                            .background(Color(0xCC24150E))
-                            .padding(horizontal = 24.dp, vertical = 14.dp)
+                            .background(Color(0xDD183C3E))
+                            .border(2.dp, Color(0xFFD4A253), RoundedCornerShape(18.dp))
+                            .padding(horizontal = 28.dp, vertical = 16.dp)
                     ) {
                         Text(
-                            text = "Searching 1v1v1...",
+                            text = "در حال جستجوی حریف...",
                             color = Color(0xFFFFD54F),
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold
@@ -83,42 +96,55 @@ fun MainMenuScreen(
                     AssetImage(
                         name = "btn_play",
                         modifier = Modifier
-                            .width(230.dp)
-                            .height(105.dp)
+                            .fillMaxWidth(0.88f)
+                            .height(145.dp)
                             .clickable { onPlayClicked() },
-                        fallbackLabel = "▶ PLAY"
+                        fallbackLabel = "▶ شروع بازی"
                     )
                 }
             }
 
-            // Lower Section: Large Daily Bonus & Boosters flanking Shagerd Hojreh + Bottom Avatar & Title/Name Bar
+            // Lower Section: Large Shagerd Hojreh flanked by Daily Bonus & Boosters + Bottom Avatar & Persian Title/Name Bar
             Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(225.dp)
                 ) {
-                    TransparentHudIcon("ic_daily_bonus", "GIFT", size = 94.dp)
+                    // Large Shagerd centered at the bottom of the alley
                     AssetImage(
                         name = "shagerd_lvl1_idle",
-                        modifier = Modifier.size(165.dp),
-                        fallbackLabel = "Shagerd"
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .size(215.dp),
+                        fallbackLabel = "شاگرد"
                     )
-                    TransparentHudIcon("ic_boosters", "BOOST", size = 94.dp)
+
+                    // Large Daily Bonus & Boosters flanking Shagerd's shoulders (matching mockup)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter)
+                            .padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TransparentHudIcon("ic_daily_bonus", "جایزه", size = 112.dp)
+                        TransparentHudIcon("ic_boosters", "تقویت", size = 112.dp)
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
-                // Bottom Profile Row: Avatar + Title/Name on top of Level/Credit Bar
+                // Bottom Profile Row: Avatar + Persian Title/Name on top of Level/Credit Bar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Avatar icon next to the credit/level bar
                     AssetImage(
                         name = "ic_avatar_default",
                         modifier = Modifier
-                            .size(66.dp)
+                            .size(68.dp)
                             .clickable { onToggleGender() },
                         fallbackLabel = "👤"
                     )
@@ -126,7 +152,6 @@ fun MainMenuScreen(
                     Spacer(Modifier.width(8.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
-                        // Title + Player Name on top of the bar
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -142,19 +167,19 @@ fun MainMenuScreen(
                                 maxLines = 1
                             )
                             Text(
-                                text = "LVL $level",
+                                text = "سطح $level",
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp
                             )
                         }
 
-                        // Credit & Level Progress Bar
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(Color(0xDD2B1810))
+                                .border(1.5.dp, Color(0xFFD4A253), RoundedCornerShape(14.dp))
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -170,7 +195,7 @@ fun MainMenuScreen(
                                 )
                                 Spacer(Modifier.height(3.dp))
                                 Text(
-                                    text = "$levelProgress / $levelTarget CR to LVL ${level + 1}",
+                                    text = "$levelProgress / $levelTarget اعتبار تا سطح ${level + 1}",
                                     color = Color(0xFFD7CCC8),
                                     fontSize = 10.sp
                                 )
@@ -227,6 +252,6 @@ fun AssetImage(
             contentScale = contentScale
         )
     } else if (fallbackLabel.isNotEmpty()) {
-        Text(text = fallbackLabel, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Text(text = fallbackLabel, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
     }
 }
