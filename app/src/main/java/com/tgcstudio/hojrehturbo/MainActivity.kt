@@ -20,17 +20,22 @@ class MainActivity : ComponentActivity() {
             var inGame by remember { mutableStateOf(false) }
             var isSearching by remember { mutableStateOf(false) }
             var isBotMatch by remember { mutableStateOf(true) }
+            var isTwoPlayerTest by remember { mutableStateOf(false) }
             var haioClient by remember { mutableStateOf<HaioClient?>(null) }
+
+            var incomingOpponentState by remember { mutableStateOf<Triple<Int, Int, Int>?>(null) }
+            var incomingRottenTick by remember { mutableStateOf(0) }
 
             var totalCredits by remember { mutableStateOf(profileStore.totalCredits) }
             var gender by remember { mutableStateOf(profileStore.gender) }
 
             LaunchedEffect(isSearching) {
                 if (isSearching) {
-                    delay(12000L) // Wait 12 seconds for 2nd phone before falling back to bots
+                    delay(12000L)
                     if (isSearching) {
                         isSearching = false
                         isBotMatch = true
+                        isTwoPlayerTest = false
                         inGame = true
                     }
                 }
@@ -48,14 +53,21 @@ class MainActivity : ComponentActivity() {
                     },
                     onPlayClicked = {
                         isSearching = true
+                        incomingOpponentState = null
+                        incomingRottenTick = 0
                         val client = HaioClient(
                             onMatchFound = { botFallback, _ ->
                                 isBotMatch = botFallback
+                                isTwoPlayerTest = botFallback
                                 isSearching = false
                                 inGame = true
                             },
-                            onOpponentEvent = { _, _, _ -> },
-                            onReceiveRotten = {}
+                            onOpponentEvent = { idx, score, rotten ->
+                                incomingOpponentState = Triple(idx, score, rotten)
+                            },
+                            onReceiveRotten = {
+                                incomingRottenTick++
+                            }
                         )
                         haioClient = client
                         client.findMatch("Reza")
@@ -64,9 +76,12 @@ class MainActivity : ComponentActivity() {
             } else {
                 GameplayScreen(
                     isBotMatch = isBotMatch,
+                    isTwoPlayerTest = isTwoPlayerTest,
                     haioClient = haioClient,
                     totalCredits = totalCredits,
                     gender = gender,
+                    incomingOpponentState = incomingOpponentState,
+                    incomingRottenTick = incomingRottenTick,
                     onSellFruitsAndExit = { earnedCredits ->
                         totalCredits = profileStore.addCredits(earnedCredits)
                         haioClient?.close()

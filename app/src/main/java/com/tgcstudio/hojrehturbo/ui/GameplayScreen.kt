@@ -26,14 +26,24 @@ import kotlin.random.Random
 @Composable
 fun GameplayScreen(
     isBotMatch: Boolean,
+    isTwoPlayerTest: Boolean = false,
     haioClient: HaioClient?,
     totalCredits: Int,
     gender: PlayerGender,
+    incomingOpponentState: Triple<Int, Int, Int>?,
+    incomingRottenTick: Int,
     onSellFruitsAndExit: (earnedCredits: Int) -> Unit
 ) {
     var me by remember { mutableStateOf(PlayerState("You (Hojreh)", isBot = false)) }
-    var leftEnemy by remember { mutableStateOf(PlayerState(if (isBotMatch) "Bot Mirza" else "Opponent 1", isBot = isBotMatch)) }
-    var rightEnemy by remember { mutableStateOf(PlayerState(if (isBotMatch) "Bot Karim" else "Opponent 2", isBot = isBotMatch)) }
+    var leftEnemy by remember {
+        mutableStateOf(PlayerState(if (isBotMatch && !isTwoPlayerTest) "Bot Mirza" else "Opponent 1", isBot = isBotMatch && !isTwoPlayerTest))
+    }
+    var rightEnemy by remember {
+        mutableStateOf(
+            if (isTwoPlayerTest) PlayerState("Empty Slot", isBot = true, rottenCapacity = 100)
+            else PlayerState(if (isBotMatch) "Bot Karim" else "Opponent 2", isBot = isBotMatch)
+        )
+    }
 
     val spawnCounts = remember { mutableStateMapOf<FruitType, Int>() }
     val gatheredBasket = remember { mutableStateMapOf<FruitType, Int>() }
@@ -42,7 +52,25 @@ fun GameplayScreen(
     var elapsedSeconds by remember { mutableStateOf(0) }
     var nextId by remember { mutableStateOf(1L) }
 
-    // Hard cap: max 50 credits per player per session
+    // Apply live opponent score & rotten capacity received from server
+    LaunchedEffect(incomingOpponentState) {
+        incomingOpponentState?.let { (enemyIdx, score, rotten) ->
+            if (isTwoPlayerTest || enemyIdx == 0) {
+                leftEnemy = leftEnemy.copy(score = score, rottenCapacity = rotten.coerceAtMost(100))
+            } else {
+                rightEnemy = rightEnemy.copy(score = score, rottenCapacity = rotten.coerceAtMost(100))
+            }
+        }
+    }
+
+    // Apply incoming rotten fruit thrown by an opponent
+    LaunchedEffect(incomingRottenTick) {
+        if (incomingRottenTick > 0) {
+            me = me.copy(rottenCapacity = (me.rottenCapacity + 14).coerceAtMost(me.maxCapacity))
+            haioClient?.sendScoreUpdate(me.score, me.rottenCapacity)
+        }
+    }
+
     val sessionCreditValue = gatheredBasket.entries.sumOf { (type, count) ->
         type.tier.creditValue * count
     }.coerceAtMost(50)
@@ -63,12 +91,10 @@ fun GameplayScreen(
             tick++
             if (tick % 30 == 0) elapsedSeconds++
 
-            // Speed ramps up steadily so sessions finish quickly and intensely
             val speedMultiplier = 1f + (elapsedSeconds / 8f) * 0.30f
             val spawnInterval = (24 - (elapsedSeconds / 4)).coerceAtLeast(9)
 
             if (tick % spawnInterval == 0) {
-                // 65% rotten vs 35% healthy mix
                 val rotten = Random.nextFloat() < 0.65f
                 val availableGoodTypes = FruitType.entries.filter {
                     (spawnCounts[it] ?: 0) < it.tier.maxDropsPerSession
@@ -110,7 +136,7 @@ fun GameplayScreen(
                 haioClient?.sendScoreUpdate(me.score, me.rottenCapacity)
             }
 
-            if (isBotMatch && tick % 24 == 0) {
+            if (isBotMatch && !isTwoPlayerTest && tick % 24 == 0) {
                 if (!leftEnemy.isEliminated) {
                     leftEnemy = leftEnemy.copy(
                         score = leftEnemy.score + Random.nextInt(3, 9),
@@ -153,7 +179,9 @@ fun GameplayScreen(
         ) {
             PlayerHudCard(leftEnemy, Modifier.weight(1f), accent = Color(0xFFE57373))
             PlayerHudCard(me, Modifier.weight(1.15f), accent = Color(0xFFFFD54F), extraInfo = "$sessionCreditValue/50 CR")
-            PlayerHudCard(rightEnemy, Modifier.weight(1f), accent = Color(0xFF64B5F6))
+            if (!isTwoPlayerTest) {
+                PlayerHudCard(rightEnemy, Modifier.weight(1f), accent = Color(0xFF64B5F6))
+            }
         }
 
         val decalLevel = ((me.rottenCapacity / 20) + 1).coerceIn(1, 5)
@@ -176,10 +204,10 @@ fun GameplayScreen(
                         if (!fruit.isRotten) {
                             me = me.copy(score = me.score + fruit.type.tier.points)
                             gatheredBasket[fruit.type] = (gatheredBasket[fruit.type] ?: 0) + 1
-                            haioClient?.sendScoreUpdate(me.score, me.rottenCapacity)
                         } else {
                             me = me.copy(rottenCapacity = (me.rottenCapacity + 12).coerceAtMost(100))
                         }
+                        haioClient?.sendScoreUpdate(me.score, me.rottenCapacity)
                         fruits = fruits.filterNot { it.id == fruit.id }
                     }
                     .pointerInput(fruit.id) {
@@ -189,10 +217,17 @@ fun GameplayScreen(
                                     leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 14).coerceAtMost(100))
                                     haioClient?.sendThrowRotten(0)
                                     fruits = fruits.filterNot { it.id == fruit.id }
-                                } else if (dragAmount > 15f && !rightEnemy.isEliminated) {
-                                    rightEnemy = rightEnemy.copy(rottenCapacity = (rightEnemy.rottenCapacity + 14).coerceAtMost(100))
-                                    haioClient?.sendThrowRotten(1)
-                                    fruits = fruits.filterNot { it.id == fruit.id }
+                                } else if (dragAmount > 15f) {
+                                    val targetIdx = if (isTwoPlayerTest) 0 else 1
+                                    if (isTwoPlayerTest && !leftEnemy.isEliminated) {
+                                        leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 14).coerceAtMost(100))
+                                        haioClient?.sendThrowRotten(targetIdx)
+                                        fruits = fruits.filterNot { it.id == fruit.id }
+                                    } else if (!rightEnemy.isEliminated) {
+                                        rightEnemy = rightEnemy.copy(rottenCapacity = (rightEnemy.rottenCapacity + 14).coerceAtMost(100))
+                                        haioClient?.sendThrowRotten(targetIdx)
+                                        fruits = fruits.filterNot { it.id == fruit.id }
+                                    }
                                 }
                             }
                         }
