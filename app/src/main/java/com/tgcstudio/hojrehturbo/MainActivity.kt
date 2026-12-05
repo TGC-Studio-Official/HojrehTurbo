@@ -5,11 +5,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
 import com.tgcstudio.hojrehturbo.game.PlayerGender
+import com.tgcstudio.hojrehturbo.game.PlayerProfileData
 import com.tgcstudio.hojrehturbo.game.PlayerProfileStore
 import com.tgcstudio.hojrehturbo.network.HaioClient
+import com.tgcstudio.hojrehturbo.network.SupabaseClient
+import com.tgcstudio.hojrehturbo.ui.AuthScreen
 import com.tgcstudio.hojrehturbo.ui.GameplayScreen
 import com.tgcstudio.hojrehturbo.ui.MainMenuScreen
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -17,6 +21,10 @@ class MainActivity : ComponentActivity() {
         val profileStore = PlayerProfileStore(this)
 
         setContent {
+            var isLoggedIn by remember { mutableStateOf(profileStore.isLoggedIn()) }
+            var profile by remember { mutableStateOf(profileStore.loadProfile()) }
+            val scope = rememberCoroutineScope()
+
             var inGame by remember { mutableStateOf(false) }
             var isSearching by remember { mutableStateOf(false) }
             var isBotMatch by remember { mutableStateOf(true) }
@@ -25,9 +33,6 @@ class MainActivity : ComponentActivity() {
 
             var incomingOpponentState by remember { mutableStateOf<Triple<Int, Int, Int>?>(null) }
             var incomingRottenTick by remember { mutableStateOf(0) }
-
-            var totalCredits by remember { mutableStateOf(profileStore.totalCredits) }
-            var gender by remember { mutableStateOf(profileStore.gender) }
 
             LaunchedEffect(isSearching) {
                 if (isSearching) {
@@ -41,15 +46,24 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            if (!inGame) {
+            if (!isLoggedIn) {
+                AuthScreen(
+                    onAuthenticated = { loadedProfile ->
+                        profileStore.saveProfile(loadedProfile)
+                        profile = loadedProfile
+                        isLoggedIn = true
+                    }
+                )
+            } else if (!inGame) {
                 MainMenuScreen(
                     isSearching = isSearching,
-                    totalCredits = totalCredits,
-                    gender = gender,
+                    profile = profile,
                     onToggleGender = {
-                        val next = if (gender == PlayerGender.MALE) PlayerGender.FEMALE else PlayerGender.MALE
-                        gender = next
-                        profileStore.gender = next
+                        val nextGender = if (profile.gender == PlayerGender.MALE) PlayerGender.FEMALE else PlayerGender.MALE
+                        val updated = profile.copy(gender = nextGender)
+                        profile = updated
+                        profileStore.saveProfile(updated)
+                        scope.launch { SupabaseClient.syncProfile(updated) }
                     },
                     onPlayClicked = {
                         isSearching = true
@@ -70,7 +84,7 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                         haioClient = client
-                        client.findMatch("Reza")
+                        client.findMatch(profile.username)
                     }
                 )
             } else {
@@ -78,12 +92,19 @@ class MainActivity : ComponentActivity() {
                     isBotMatch = isBotMatch,
                     isTwoPlayerTest = isTwoPlayerTest,
                     haioClient = haioClient,
-                    totalCredits = totalCredits,
-                    gender = gender,
+                    totalCredits = profile.totalCredits,
+                    gender = profile.gender,
                     incomingOpponentState = incomingOpponentState,
                     incomingRottenTick = incomingRottenTick,
-                    onSellFruitsAndExit = { earnedCredits ->
-                        totalCredits = profileStore.addCredits(earnedCredits)
+                    onSellFruitsAndExit = { earnedCredits, matchScore ->
+                        val updated = profile.copy(
+                            totalCredits = profile.totalCredits + earnedCredits,
+                            highScore = maxOf(profile.highScore, matchScore)
+                        )
+                        profile = updated
+                        profileStore.saveProfile(updated)
+                        scope.launch { SupabaseClient.syncProfile(updated) }
+
                         haioClient?.close()
                         haioClient = null
                         inGame = false

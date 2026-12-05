@@ -1,5 +1,7 @@
 package com.tgcstudio.hojrehturbo.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -12,6 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -21,7 +25,17 @@ import androidx.compose.ui.unit.sp
 import com.tgcstudio.hojrehturbo.game.*
 import com.tgcstudio.hojrehturbo.network.HaioClient
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.random.Random
+
+data class ThrownProjectile(
+    val id: Long,
+    val assetName: String,
+    val startX: Float,
+    val startY: Float,
+    val targetX: Float,
+    val targetY: Float
+)
 
 @Composable
 fun GameplayScreen(
@@ -32,7 +46,7 @@ fun GameplayScreen(
     gender: PlayerGender,
     incomingOpponentState: Triple<Int, Int, Int>?,
     incomingRottenTick: Int,
-    onSellFruitsAndExit: (earnedCredits: Int) -> Unit
+    onSellFruitsAndExit: (earnedCredits: Int, matchScore: Int) -> Unit
 ) {
     var me by remember { mutableStateOf(PlayerState("You (Hojreh)", isBot = false)) }
     var leftEnemy by remember {
@@ -49,10 +63,10 @@ fun GameplayScreen(
     val gatheredBasket = remember { mutableStateMapOf<FruitType, Int>() }
 
     var fruits by remember { mutableStateOf(listOf<FallingFruit>()) }
+    var projectiles by remember { mutableStateOf(listOf<ThrownProjectile>()) }
     var elapsedSeconds by remember { mutableStateOf(0) }
     var nextId by remember { mutableStateOf(1L) }
 
-    // Apply live opponent score & rotten capacity received from server
     LaunchedEffect(incomingOpponentState) {
         incomingOpponentState?.let { (enemyIdx, score, rotten) ->
             if (isTwoPlayerTest || enemyIdx == 0) {
@@ -63,9 +77,18 @@ fun GameplayScreen(
         }
     }
 
-    // Apply incoming rotten fruit thrown by an opponent
+    // Incoming rotten fruit flies from top enemy card down into your Hojreh
     LaunchedEffect(incomingRottenTick) {
         if (incomingRottenTick > 0) {
+            val randomRotten = "fruit_${FruitType.entries.random().baseName}_rotten"
+            projectiles = projectiles + ThrownProjectile(
+                id = nextId++,
+                assetName = randomRotten,
+                startX = 0.22f,
+                startY = 0.08f,
+                targetX = 0.50f,
+                targetY = 0.84f
+            )
             me = me.copy(rottenCapacity = (me.rottenCapacity + 14).coerceAtMost(me.maxCapacity))
             haioClient?.sendScoreUpdate(me.score, me.rottenCapacity)
         }
@@ -143,9 +166,12 @@ fun GameplayScreen(
                         rottenCapacity = (leftEnemy.rottenCapacity + Random.nextInt(1, 6)).coerceAtMost(100)
                     )
                     if (Random.nextFloat() < 0.16f) {
+                        val randomRotten = "fruit_${FruitType.entries.random().baseName}_rotten"
                         if (Random.nextBoolean()) {
+                            projectiles = projectiles + ThrownProjectile(nextId++, randomRotten, 0.18f, 0.08f, 0.50f, 0.84f)
                             me = me.copy(rottenCapacity = (me.rottenCapacity + 9).coerceAtMost(100))
                         } else {
+                            projectiles = projectiles + ThrownProjectile(nextId++, randomRotten, 0.18f, 0.08f, 0.82f, 0.08f)
                             rightEnemy = rightEnemy.copy(rottenCapacity = (rightEnemy.rottenCapacity + 11).coerceAtMost(100))
                         }
                     }
@@ -156,9 +182,12 @@ fun GameplayScreen(
                         rottenCapacity = (rightEnemy.rottenCapacity + Random.nextInt(1, 6)).coerceAtMost(100)
                     )
                     if (Random.nextFloat() < 0.16f) {
+                        val randomRotten = "fruit_${FruitType.entries.random().baseName}_rotten"
                         if (Random.nextBoolean()) {
+                            projectiles = projectiles + ThrownProjectile(nextId++, randomRotten, 0.82f, 0.08f, 0.50f, 0.84f)
                             me = me.copy(rottenCapacity = (me.rottenCapacity + 9).coerceAtMost(100))
                         } else {
+                            projectiles = projectiles + ThrownProjectile(nextId++, randomRotten, 0.82f, 0.08f, 0.18f, 0.08f)
                             leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 11).coerceAtMost(100))
                         }
                     }
@@ -192,14 +221,13 @@ fun GameplayScreen(
             )
         }
 
+        // Falling fruits rendered cleanly with NO box background behind them
         fruits.forEach { fruit ->
             val assetName = "fruit_${fruit.type.baseName}_${if (fruit.isRotten) "rotten" else "good"}"
             Box(
                 modifier = Modifier
-                    .offset(x = screenWidth * fruit.xFraction - 28.dp, y = screenHeight * fruit.yFraction)
-                    .size(58.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (fruit.isRotten) Color(0x554E342E) else Color(0x33FFD54F))
+                    .offset(x = screenWidth * fruit.xFraction - 32.dp, y = screenHeight * fruit.yFraction)
+                    .size(64.dp)
                     .clickable {
                         if (!fruit.isRotten) {
                             me = me.copy(score = me.score + fruit.type.tier.points)
@@ -214,16 +242,41 @@ fun GameplayScreen(
                         detectHorizontalDragGestures { _, dragAmount ->
                             if (fruit.isRotten) {
                                 if (dragAmount < -15f && !leftEnemy.isEliminated) {
+                                    projectiles = projectiles + ThrownProjectile(
+                                        id = nextId++,
+                                        assetName = assetName,
+                                        startX = fruit.xFraction,
+                                        startY = fruit.yFraction,
+                                        targetX = 0.18f,
+                                        targetY = 0.06f
+                                    )
                                     leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 14).coerceAtMost(100))
                                     haioClient?.sendThrowRotten(0)
                                     fruits = fruits.filterNot { it.id == fruit.id }
                                 } else if (dragAmount > 15f) {
                                     val targetIdx = if (isTwoPlayerTest) 0 else 1
+                                    val targetX = if (isTwoPlayerTest) 0.18f else 0.82f
                                     if (isTwoPlayerTest && !leftEnemy.isEliminated) {
+                                        projectiles = projectiles + ThrownProjectile(
+                                            id = nextId++,
+                                            assetName = assetName,
+                                            startX = fruit.xFraction,
+                                            startY = fruit.yFraction,
+                                            targetX = targetX,
+                                            targetY = 0.06f
+                                        )
                                         leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 14).coerceAtMost(100))
                                         haioClient?.sendThrowRotten(targetIdx)
                                         fruits = fruits.filterNot { it.id == fruit.id }
                                     } else if (!rightEnemy.isEliminated) {
+                                        projectiles = projectiles + ThrownProjectile(
+                                            id = nextId++,
+                                            assetName = assetName,
+                                            startX = fruit.xFraction,
+                                            startY = fruit.yFraction,
+                                            targetX = targetX,
+                                            targetY = 0.06f
+                                        )
                                         rightEnemy = rightEnemy.copy(rottenCapacity = (rightEnemy.rottenCapacity + 14).coerceAtMost(100))
                                         haioClient?.sendThrowRotten(targetIdx)
                                         fruits = fruits.filterNot { it.id == fruit.id }
@@ -236,9 +289,37 @@ fun GameplayScreen(
             ) {
                 AssetImage(
                     name = assetName,
-                    modifier = Modifier.fillMaxSize().padding(4.dp),
+                    modifier = Modifier.fillMaxSize(),
                     fallbackLabel = if (fruit.isRotten) "🤢" else "+${fruit.type.tier.points}"
                 )
+            }
+        }
+
+        // Flying spinning rotten fruit projectiles
+        projectiles.forEach { proj ->
+            key(proj.id) {
+                val progress = remember { Animatable(0f) }
+                LaunchedEffect(proj.id) {
+                    progress.animateTo(1f, animationSpec = tween(durationMillis = 360))
+                    projectiles = projectiles.filterNot { it.id == proj.id }
+                }
+                val t = progress.value
+                // Parabolic arc trajectory + spin + shrink toward target HUD
+                val curX = proj.startX + (proj.targetX - proj.startX) * t
+                val arcLift = -0.10f * (4f * t * (1f - t))
+                val curY = proj.startY + (proj.targetY - proj.startY) * t + arcLift
+                val curScale = 1.15f - (0.45f * t)
+                val curRotation = t * 540f
+
+                Box(
+                    modifier = Modifier
+                        .offset(x = screenWidth * curX - 28.dp, y = screenHeight * curY)
+                        .size(56.dp)
+                        .scale(curScale)
+                        .rotate(curRotation)
+                ) {
+                    AssetImage(name = proj.assetName, modifier = Modifier.fillMaxSize())
+                }
             }
         }
 
@@ -280,7 +361,7 @@ fun GameplayScreen(
                     )
                     Text("مقام: $newTitle", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(18.dp))
-                    Button(onClick = { onSellFruitsAndExit(sessionCreditValue) }) {
+                    Button(onClick = { onSellFruitsAndExit(sessionCreditValue, me.score) }) {
                         Text("Sell Fruits (+$sessionCreditValue Credits)")
                     }
                 }
