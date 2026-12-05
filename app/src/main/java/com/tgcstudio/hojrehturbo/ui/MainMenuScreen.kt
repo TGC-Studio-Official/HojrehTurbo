@@ -1,5 +1,10 @@
 package com.tgcstudio.hojrehturbo.ui
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,12 +13,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -24,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import com.tgcstudio.hojrehturbo.game.BazaarTitle
 import com.tgcstudio.hojrehturbo.game.PlayerProfileData
 import com.tgcstudio.hojrehturbo.game.ProgressionSystem
+import kotlinx.coroutines.delay
 
 @Composable
 fun MainMenuScreen(
@@ -37,42 +43,82 @@ fun MainMenuScreen(
     val levelProgress = ProgressionSystem.creditsIntoCurrentLevel(profile.totalCredits)
     val levelTarget = ProgressionSystem.creditsRequiredForNextLevel(level)
 
+    val context = LocalContext.current
+    val walkFrames = remember {
+        val walkId = context.resources.getIdentifier("shagerd_lvl1_walk", "drawable", context.packageName)
+        if (walkId != 0) {
+            val sheet = BitmapFactory.decodeResource(context.resources, walkId)
+            if (sheet != null) {
+                val cols = 10
+                val rows = 10
+                val totalFrames = 62
+                val frameW = sheet.width / cols
+                val frameH = sheet.height / rows
+                (0 until totalFrames).map { idx ->
+                    val r = idx / cols
+                    val c = idx % cols
+                    Bitmap.createBitmap(sheet, c * frameW, r * frameH, frameW, frameH).asImageBitmap()
+                }
+            } else emptyList()
+        } else emptyList()
+    }
+
+    var isWalkingIn by remember { mutableStateOf(walkFrames.isNotEmpty()) }
+    var currentWalkFrame by remember { mutableStateOf(0) }
+    val walkOffsetX = remember { Animatable(if (walkFrames.isNotEmpty()) 170f else 0f) }
+
+    LaunchedEffect(walkFrames) {
+        if (walkFrames.isNotEmpty()) {
+            // Animate horizontal entry while cycling 62 walk frames at ~30fps
+            val totalDurationMs = 2000
+            val steps = 62
+            val stepDelay = (totalDurationMs / steps).toLong()
+            for (i in 0 until steps) {
+                currentWalkFrame = i % walkFrames.size
+                val progress = (i + 1f) / steps
+                walkOffsetX.snapTo(170f * (1f - progress))
+                delay(stepDelay)
+            }
+            walkOffsetX.snapTo(0f)
+            isWalkingIn = false
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF2B1B12))) {
         AssetImage(name = "bg_main_menu", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 14.dp),
+                .padding(horizontal = 10.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Section: Row 1 (Ads, Ranking, Settings, Info) + Row 2 Side Corners (Ledger & About)
+            // Top Section: Row 1 (4 large icons) + Row 2 Side Corners (ic_ledger & ic_old_about)
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TransparentHudIcon("ic_ads", "تبلیغ", size = 66.dp)
-                    TransparentHudIcon("ic_ranking", "رتبه", size = 66.dp)
-                    TransparentHudIcon("ic_settings", "تنظیمات", size = 66.dp)
-                    TransparentHudIcon("ic_info", "راهنما", size = 66.dp)
+                    TransparentHudIcon("ic_ads", "تبلیغ", size = 76.dp)
+                    TransparentHudIcon("ic_ranking", "رتبه", size = 76.dp)
+                    TransparentHudIcon("ic_settings", "تنظیمات", size = 76.dp)
+                    TransparentHudIcon("ic_info", "راهنما", size = 76.dp)
                 }
 
                 Spacer(Modifier.height(6.dp))
 
-                // Side corner icons below top row: ic_ledger (left) and ic_about (right)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TransparentHudIcon("ic_ledger", "دفترکل", size = 64.dp)
-                    TransparentHudIcon("ic_about", "درباره ما", size = 64.dp)
+                    TransparentHudIcon("ic_ledger", "دفترکل", size = 74.dp)
+                    TransparentHudIcon("ic_old_about", "درباره ما", size = 74.dp)
                 }
             }
 
-            // Center Play Banner: Wide ornate frame matching the reference mockup
+            // Center Play Banner: Oversized ornate Play button matching mockup proportions
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
@@ -96,47 +142,56 @@ fun MainMenuScreen(
                     AssetImage(
                         name = "btn_play",
                         modifier = Modifier
-                            .fillMaxWidth(0.88f)
-                            .height(145.dp)
+                            .fillMaxWidth(0.92f)
+                            .height(175.dp)
                             .clickable { onPlayClicked() },
                         fallbackLabel = "▶ شروع بازی"
                     )
                 }
             }
 
-            // Lower Section: Large Shagerd Hojreh flanked by Daily Bonus & Boosters + Bottom Avatar & Persian Title/Name Bar
+            // Lower Section: Large Shagerd (walk-in -> idle) flanked by oversized Daily Bonus & Boosters + Bottom Bar
             Column(modifier = Modifier.fillMaxWidth()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(225.dp)
+                        .height(255.dp)
                 ) {
-                    // Large Shagerd centered at the bottom of the alley
-                    AssetImage(
-                        name = "shagerd_lvl1_idle",
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .size(215.dp),
-                        fallbackLabel = "شاگرد"
-                    )
+                    if (isWalkingIn && walkFrames.isNotEmpty()) {
+                        Image(
+                            bitmap = walkFrames[currentWalkFrame],
+                            contentDescription = "shagerd_walk",
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .offset(x = walkOffsetX.value.dp)
+                                .size(245.dp),
+                            contentScale = ContentScale.Fit
+                        )
+                    } else {
+                        AssetImage(
+                            name = "shagerd_lvl1_idle",
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .size(245.dp),
+                            fallbackLabel = "شاگرد"
+                        )
+                    }
 
-                    // Large Daily Bonus & Boosters flanking Shagerd's shoulders (matching mockup)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.TopCenter)
-                            .padding(top = 8.dp),
+                            .padding(top = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TransparentHudIcon("ic_daily_bonus", "جایزه", size = 112.dp)
-                        TransparentHudIcon("ic_boosters", "تقویت", size = 112.dp)
+                        TransparentHudIcon("ic_daily_bonus", "جایزه", size = 122.dp)
+                        TransparentHudIcon("ic_boosters", "تقویت", size = 122.dp)
                     }
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // Bottom Profile Row: Avatar + Persian Title/Name on top of Level/Credit Bar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -144,7 +199,7 @@ fun MainMenuScreen(
                     AssetImage(
                         name = "ic_avatar_default",
                         modifier = Modifier
-                            .size(68.dp)
+                            .size(72.dp)
                             .clickable { onToggleGender() },
                         fallbackLabel = "👤"
                     )
@@ -204,7 +259,7 @@ fun MainMenuScreen(
                             Spacer(Modifier.width(10.dp))
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                AssetImage("ic_coin_pouch", modifier = Modifier.size(24.dp), fallbackLabel = "🪙")
+                                AssetImage("ic_coin_pouch", modifier = Modifier.size(26.dp), fallbackLabel = "🪙")
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     text = "${profile.totalCredits}",
@@ -222,7 +277,7 @@ fun MainMenuScreen(
 }
 
 @Composable
-fun TransparentHudIcon(assetName: String, fallback: String, size: Dp = 64.dp, onClick: (() -> Unit)? = null) {
+fun TransparentHudIcon(assetName: String, fallback: String, size: Dp = 76.dp, onClick: (() -> Unit)? = null) {
     Box(
         modifier = Modifier
             .size(size)

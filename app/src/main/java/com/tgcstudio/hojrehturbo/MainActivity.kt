@@ -5,13 +5,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
 import com.tgcstudio.hojrehturbo.game.PlayerGender
-import com.tgcstudio.hojrehturbo.game.PlayerProfileData
 import com.tgcstudio.hojrehturbo.game.PlayerProfileStore
 import com.tgcstudio.hojrehturbo.network.HaioClient
 import com.tgcstudio.hojrehturbo.network.SupabaseClient
 import com.tgcstudio.hojrehturbo.ui.AuthScreen
 import com.tgcstudio.hojrehturbo.ui.GameplayScreen
 import com.tgcstudio.hojrehturbo.ui.MainMenuScreen
+import com.tgcstudio.hojrehturbo.ui.SplashScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -21,6 +21,7 @@ class MainActivity : ComponentActivity() {
         val profileStore = PlayerProfileStore(this)
 
         setContent {
+            var showSplash by remember { mutableStateOf(true) }
             var isLoggedIn by remember { mutableStateOf(profileStore.isLoggedIn()) }
             var profile by remember { mutableStateOf(profileStore.loadProfile()) }
             val scope = rememberCoroutineScope()
@@ -46,7 +47,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            if (!isLoggedIn) {
+            if (showSplash) {
+                SplashScreen(onSplashFinished = { showSplash = false })
+            } else if (!isLoggedIn) {
                 AuthScreen(
                     onAuthenticated = { loadedProfile ->
                         profileStore.saveProfile(loadedProfile)
