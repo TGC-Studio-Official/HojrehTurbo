@@ -1,6 +1,7 @@
 package com.tgcstudio.hojrehturbo.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,6 +16,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tgcstudio.hojrehturbo.game.BazaarTitle
 import com.tgcstudio.hojrehturbo.game.PlayerGender
 import com.tgcstudio.hojrehturbo.game.PlayerProfileData
 import com.tgcstudio.hojrehturbo.network.SupabaseClient
@@ -87,7 +89,13 @@ fun AuthScreen(onAuthenticated: (PlayerProfileData) -> Unit) {
             )
 
             if (isRegister) {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = "Select Character Gender (Determines Bazaar Titles):",
+                    color = Color(0xFFE0F2F1),
+                    fontSize = 12.sp
+                )
+                Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -99,6 +107,13 @@ fun AuthScreen(onAuthenticated: (PlayerProfileData) -> Unit) {
                         gender = PlayerGender.FEMALE
                     }
                 }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Starting Title: ${BazaarTitle.NO_AMOOZ.getTitle(gender)}",
+                    color = Color(0xFFFFE082),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             errorMsg?.let {
@@ -151,6 +166,11 @@ private fun GenderChip(label: String, selected: Boolean, modifier: Modifier, onC
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) Color(0xFFFFB300) else Color(0x44FFFFFF))
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) Color.White else Color(0x66FFFFFF),
+                shape = RoundedCornerShape(12.dp)
+            )
             .clickable { onClick() }
             .padding(vertical = 10.dp),
         contentAlignment = Alignment.Center
@@ -159,7 +179,7 @@ private fun GenderChip(label: String, selected: Boolean, modifier: Modifier, onC
             text = label,
             color = if (selected) Color(0xFF1B1B1B) else Color.White,
             fontWeight = FontWeight.Bold,
-            fontSize = 13.sp
+            fontSize = 14.sp
         )
     }
 }
