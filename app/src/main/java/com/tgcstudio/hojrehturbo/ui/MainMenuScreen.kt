@@ -1,13 +1,14 @@
 package com.tgcstudio.hojrehturbo.ui
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaPlayer
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -18,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -30,6 +32,26 @@ import com.tgcstudio.hojrehturbo.game.BazaarTitle
 import com.tgcstudio.hojrehturbo.game.PlayerProfileData
 import com.tgcstudio.hojrehturbo.game.ProgressionSystem
 import kotlinx.coroutines.delay
+
+private fun sliceSpriteSheet(
+    context: android.content.Context,
+    resName: String,
+    cols: Int,
+    rows: Int,
+    totalFrames: Int
+): List<ImageBitmap> {
+    val id = context.resources.getIdentifier(resName, "drawable", context.packageName)
+    if (id == 0) return emptyList()
+    val opts = BitmapFactory.Options().apply { inScaled = false }
+    val sheet = BitmapFactory.decodeResource(context.resources, id, opts) ?: return emptyList()
+    val frameW = sheet.width / cols
+    val frameH = sheet.height / rows
+    return (0 until totalFrames).map { idx ->
+        val r = idx / cols
+        val c = idx % cols
+        Bitmap.createBitmap(sheet, c * frameW, r * frameH, frameW, frameH).asImageBitmap()
+    }
+}
 
 @Composable
 fun MainMenuScreen(
@@ -51,42 +73,66 @@ fun MainMenuScreen(
     var tempHostInput by remember(serverHost) { mutableStateOf(serverHost) }
 
     val context = LocalContext.current
-    val walkFrames = remember {
-        val walkId = context.resources.getIdentifier("shagerd_lvl1_walk", "drawable", context.packageName)
-        if (walkId != 0) {
-            val opts = BitmapFactory.Options().apply { inScaled = false }
-            val sheet = BitmapFactory.decodeResource(context.resources, walkId, opts)
-            if (sheet != null) {
-                val cols = 10
-                val rows = 7
-                val totalFrames = 62
-                val frameW = sheet.width / cols
-                val frameH = sheet.height / rows
-                (0 until totalFrames).map { idx ->
-                    val r = idx / cols
-                    val c = idx % cols
-                    Bitmap.createBitmap(sheet, c * frameW, r * frameH, frameW, frameH).asImageBitmap()
-                }
-            } else emptyList()
-        } else emptyList()
+
+    // Background Music Player (loops res/raw/bgm_main_menu while in Main Menu)
+    DisposableEffect(Unit) {
+        val bgmId = context.resources.getIdentifier("bgm_main_menu", "raw", context.packageName)
+        val player = if (bgmId != 0) {
+            MediaPlayer.create(context, bgmId)?.apply {
+                isLooping = true
+                setVolume(0.65f, 0.65f)
+                start()
+            }
+        } else null
+
+        onDispose {
+            try {
+                player?.stop()
+                player?.release()
+            } catch (_: Exception) {}
+        }
     }
 
+    val walkFrames = remember { sliceSpriteSheet(context, "shagerd_lvl1_walk", cols = 10, rows = 7, totalFrames = 62) }
+    val dance1Frames = remember { sliceSpriteSheet(context, "shagerd_dance_1", cols = 6, rows = 4, totalFrames = 24) }
+    val dance2Frames = remember { sliceSpriteSheet(context, "shagerd_dance_2", cols = 6, rows = 4, totalFrames = 24) }
+
+    // 0 = walk/idle, 1 = Easter Egg Dance 1, 2 = Easter Egg Dance 2
+    var shagerdMode by remember { mutableStateOf(0) }
     var isWalkingIn by remember { mutableStateOf(walkFrames.isNotEmpty()) }
-    var currentWalkFrame by remember { mutableStateOf(0) }
+    var currentFrameIdx by remember { mutableStateOf(0) }
     val walkOffsetX = remember { Animatable(if (walkFrames.isNotEmpty()) -165f else 0f) }
 
+    // Walk-in sequence on startup
     LaunchedEffect(walkFrames) {
-        if (walkFrames.isNotEmpty()) {
+        if (walkFrames.isNotEmpty() && shagerdMode == 0) {
             val steps = 62
-            val stepDelay = 30L
             for (i in 0 until steps) {
-                currentWalkFrame = i % walkFrames.size
+                if (shagerdMode != 0) break
+                currentFrameIdx = i % walkFrames.size
                 val progress = (i + 1f) / steps
                 walkOffsetX.snapTo(-165f * (1f - progress))
-                delay(stepDelay)
+                delay(28L)
             }
             walkOffsetX.snapTo(0f)
             isWalkingIn = false
+        }
+    }
+
+    // Easter-Egg Dance loop when Shagerd is tapped
+    LaunchedEffect(shagerdMode) {
+        if (shagerdMode == 1 || shagerdMode == 2) {
+            isWalkingIn = false
+            walkOffsetX.snapTo(0f)
+            val activeFrames = if (shagerdMode == 1) dance1Frames else dance2Frames
+            if (activeFrames.isNotEmpty()) {
+                var f = 0
+                while (shagerdMode == 1 || shagerdMode == 2) {
+                    currentFrameIdx = f % activeFrames.size
+                    f++
+                    delay(75L)
+                }
+            }
         }
     }
 
@@ -135,7 +181,6 @@ fun MainMenuScreen(
                         TransparentHudIcon("ic_shop", "فروشگاه", size = 62.dp)
                     }
 
-                    // Server IP indicator pill (tap Settings or this badge to edit server IP without rebuilding)
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
@@ -203,27 +248,59 @@ fun MainMenuScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(205.dp)
+                        .height(210.dp)
                 ) {
-                    if (isWalkingIn && walkFrames.isNotEmpty()) {
-                        Image(
-                            bitmap = walkFrames[currentWalkFrame],
-                            contentDescription = "shagerd_walk",
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .offset(x = walkOffsetX.value.dp)
-                                .size(190.dp),
-                            contentScale = ContentScale.Fit,
-                            filterQuality = FilterQuality.High
-                        )
-                    } else {
-                        AssetImage(
-                            name = "shagerd_lvl1_idle",
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .size(190.dp),
-                            fallbackLabel = "شاگرد"
-                        )
+                    // Tappable Shagerd Easter-Egg: Idle -> Dance 1 -> Dance 2 -> Idle
+                    val shagerdModifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .offset(x = walkOffsetX.value.dp)
+                        .size(195.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            shagerdMode = when (shagerdMode) {
+                                0 -> if (dance1Frames.isNotEmpty()) 1 else 0
+                                1 -> if (dance2Frames.isNotEmpty()) 2 else 0
+                                else -> 0
+                            }
+                        }
+
+                    when {
+                        shagerdMode == 1 && dance1Frames.isNotEmpty() -> {
+                            Image(
+                                bitmap = dance1Frames[currentFrameIdx % dance1Frames.size],
+                                contentDescription = "shagerd_dance_1",
+                                modifier = shagerdModifier,
+                                contentScale = ContentScale.Fit,
+                                filterQuality = FilterQuality.High
+                            )
+                        }
+                        shagerdMode == 2 && dance2Frames.isNotEmpty() -> {
+                            Image(
+                                bitmap = dance2Frames[currentFrameIdx % dance2Frames.size],
+                                contentDescription = "shagerd_dance_2",
+                                modifier = shagerdModifier,
+                                contentScale = ContentScale.Fit,
+                                filterQuality = FilterQuality.High
+                            )
+                        }
+                        isWalkingIn && walkFrames.isNotEmpty() -> {
+                            Image(
+                                bitmap = walkFrames[currentFrameIdx % walkFrames.size],
+                                contentDescription = "shagerd_walk",
+                                modifier = shagerdModifier,
+                                contentScale = ContentScale.Fit,
+                                filterQuality = FilterQuality.High
+                            )
+                        }
+                        else -> {
+                            AssetImage(
+                                name = "shagerd_lvl1_idle",
+                                modifier = shagerdModifier,
+                                fallbackLabel = "شاگرد"
+                            )
+                        }
                     }
 
                     Row(
@@ -340,7 +417,7 @@ fun MainMenuScreen(
                         value = tempHostInput,
                         onValueChange = { tempHostInput = it },
                         singleLine = true,
-                        label = { Text("مثال: 10.234.184.90:3000", color = Color.White) },
+                        label = { Text("مثال: 10.226.198.90:3000", color = Color.White) },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.White,
                             unfocusedTextColor = Color.White,
