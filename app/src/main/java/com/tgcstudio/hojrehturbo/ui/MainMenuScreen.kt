@@ -1,8 +1,17 @@
 package com.tgcstudio.hojrehturbo.ui
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaPlayer
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -31,10 +40,11 @@ import androidx.compose.ui.unit.sp
 import com.tgcstudio.hojrehturbo.game.BazaarTitle
 import com.tgcstudio.hojrehturbo.game.PlayerProfileData
 import com.tgcstudio.hojrehturbo.game.ProgressionSystem
+import com.tgcstudio.hojrehturbo.network.DirectPeerTransport
 import kotlinx.coroutines.delay
 
-private fun sliceSpriteSheet(
-    context: android.content.Context,
+fun sliceSpriteSheet(
+    context: Context,
     resName: String,
     cols: Int,
     rows: Int,
@@ -53,6 +63,7 @@ private fun sliceSpriteSheet(
     }
 }
 
+@SuppressLint("MissingPermission")
 @Composable
 fun MainMenuScreen(
     isSearching: Boolean,
@@ -61,7 +72,12 @@ fun MainMenuScreen(
     onServerHostChanged: (String) -> Unit,
     profile: PlayerProfileData,
     onToggleGender: () -> Unit,
-    onPlayClicked: () -> Unit
+    onPlayOnline: () -> Unit,
+    onHostLocalWifi: () -> Unit,
+    onJoinLocalWifi: (String) -> Unit,
+    onHostBluetooth: (BluetoothAdapter?) -> Unit,
+    onJoinBluetooth: (BluetoothDevice) -> Unit,
+    onCancelSearch: () -> Unit
 ) {
     val level = ProgressionSystem.calculateLevel(profile.totalCredits)
     val bazaarTitle = BazaarTitle.fromLevel(level).getTitle(profile.gender)
@@ -69,12 +85,34 @@ fun MainMenuScreen(
     val levelTarget = ProgressionSystem.creditsRequiredForNextLevel(level)
     val progressFraction = (levelProgress.toFloat() / levelTarget).coerceIn(0f, 1f)
 
+    // 0 = Online 1v1v1, 1 = Local Wi-Fi, 2 = Bluetooth Friend
+    var selectedMode by remember { mutableStateOf(0) }
     var showServerDialog by remember { mutableStateOf(false) }
+    var showLocalWifiDialog by remember { mutableStateOf(false) }
+    var showBluetoothDialog by remember { mutableStateOf(false) }
+
     var tempHostInput by remember(serverHost) { mutableStateOf(serverHost) }
+    var friendWifiIp by remember { mutableStateOf("192.168.1.") }
+    var pairedDevices by remember { mutableStateOf<List<BluetoothDevice>>(emptyList()) }
 
     val context = LocalContext.current
+    val bluetoothAdapter = remember {
+        val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        bm?.adapter
+    }
 
-    // Background Music Player (loops res/raw/bgm_main_menu while in Main Menu)
+    val btPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        pairedDevices = try {
+            bluetoothAdapter?.bondedDevices?.toList() ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+        showBluetoothDialog = true
+    }
+
+    // Background Music Player
     DisposableEffect(Unit) {
         val bgmId = context.resources.getIdentifier("bgm_main_menu", "raw", context.packageName)
         val player = if (bgmId != 0) {
@@ -93,33 +131,34 @@ fun MainMenuScreen(
         }
     }
 
-    val walkFrames = remember { sliceSpriteSheet(context, "shagerd_lvl1_walk", cols = 10, rows = 7, totalFrames = 62) }
+    // Prefer crisp high-res shagerd_walk_hq (6x4 = 24 frames), falling back to legacy sheet if not generated yet
+    val walkFrames = remember {
+        val hq = sliceSpriteSheet(context, "shagerd_walk_hq", cols = 6, rows = 4, totalFrames = 24)
+        if (hq.isNotEmpty()) hq else sliceSpriteSheet(context, "shagerd_lvl1_walk", cols = 10, rows = 7, totalFrames = 62)
+    }
     val dance1Frames = remember { sliceSpriteSheet(context, "shagerd_dance_1", cols = 6, rows = 4, totalFrames = 24) }
     val dance2Frames = remember { sliceSpriteSheet(context, "shagerd_dance_2", cols = 6, rows = 4, totalFrames = 24) }
 
-    // 0 = walk/idle, 1 = Easter Egg Dance 1, 2 = Easter Egg Dance 2
     var shagerdMode by remember { mutableStateOf(0) }
     var isWalkingIn by remember { mutableStateOf(walkFrames.isNotEmpty()) }
     var currentFrameIdx by remember { mutableStateOf(0) }
     val walkOffsetX = remember { Animatable(if (walkFrames.isNotEmpty()) -165f else 0f) }
 
-    // Walk-in sequence on startup
     LaunchedEffect(walkFrames) {
         if (walkFrames.isNotEmpty() && shagerdMode == 0) {
-            val steps = 62
+            val steps = walkFrames.size * 2
             for (i in 0 until steps) {
                 if (shagerdMode != 0) break
                 currentFrameIdx = i % walkFrames.size
                 val progress = (i + 1f) / steps
                 walkOffsetX.snapTo(-165f * (1f - progress))
-                delay(28L)
+                delay(36L)
             }
             walkOffsetX.snapTo(0f)
             isWalkingIn = false
         }
     }
 
-    // Easter-Egg Dance loop when Shagerd is tapped
     LaunchedEffect(shagerdMode) {
         if (shagerdMode == 1 || shagerdMode == 2) {
             isWalkingIn = false
@@ -181,20 +220,34 @@ fun MainMenuScreen(
                         TransparentHudIcon("ic_shop", "فروشگاه", size = 62.dp)
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xBB183F42))
-                            .border(1.dp, Color(0xFFD99B52), RoundedCornerShape(10.dp))
-                            .clickable { showServerDialog = true }
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "IP: $serverHost",
-                            color = Color(0xFFFFE0B2),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                    // Mode Selector Pills (Online / Local Wi-Fi / Bluetooth)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xDD143639))
+                                .border(1.5.dp, Color(0xFFD99B52), RoundedCornerShape(12.dp))
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            ModePill("آنلاین", selectedMode == 0) { selectedMode = 0 }
+                            ModePill("وای‌فای", selectedMode == 1) { selectedMode = 1 }
+                            ModePill("بلوتوث", selectedMode == 2) { selectedMode = 2 }
+                        }
+
+                        if (selectedMode == 0) {
+                            Spacer(Modifier.height(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xBB183F42))
+                                    .border(1.dp, Color(0xFFD99B52), RoundedCornerShape(8.dp))
+                                    .clickable { showServerDialog = true }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("IP: $serverHost", color = Color(0xFFFFE0B2), fontSize = 10.sp)
+                            }
+                        }
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -204,6 +257,7 @@ fun MainMenuScreen(
                 }
             }
 
+            // Center Play Banner
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
@@ -218,19 +272,23 @@ fun MainMenuScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "در حال جستجوی حریف...",
+                            text = "در انتظار هم‌بازی...",
                             color = Color(0xFFFFE0B2),
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
                         if (searchStatus.isNotEmpty()) {
                             Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = searchStatus,
-                                color = Color(0xFF80CBC4),
-                                fontSize = 12.sp
-                            )
+                            Text(text = searchStatus, color = Color(0xFF80CBC4), fontSize = 12.sp)
                         }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "لغو جستجو ✕",
+                            color = Color(0xFFFF8A80),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable { onCancelSearch() }
+                        )
                     }
                 } else {
                     AssetImage(
@@ -238,19 +296,38 @@ fun MainMenuScreen(
                         modifier = Modifier
                             .fillMaxWidth(0.68f)
                             .height(108.dp)
-                            .clickable { onPlayClicked() },
+                            .clickable {
+                                when (selectedMode) {
+                                    0 -> onPlayOnline()
+                                    1 -> showLocalWifiDialog = true
+                                    2 -> {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                            btPermissionLauncher.launch(
+                                                arrayOf(
+                                                    Manifest.permission.BLUETOOTH_CONNECT,
+                                                    Manifest.permission.BLUETOOTH_SCAN,
+                                                    Manifest.permission.BLUETOOTH_ADVERTISE
+                                                )
+                                            )
+                                        } else {
+                                            pairedDevices = bluetoothAdapter?.bondedDevices?.toList() ?: emptyList()
+                                            showBluetoothDialog = true
+                                        }
+                                    }
+                                }
+                            },
                         fallbackLabel = "▶ شروع بازی"
                     )
                 }
             }
 
+            // Lower Section: Shagerd + Daily Bonus & Boosters + Copper Credit Bar
             Column(modifier = Modifier.fillMaxWidth()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(210.dp)
                 ) {
-                    // Tappable Shagerd Easter-Egg: Idle -> Dance 1 -> Dance 2 -> Idle
                     val shagerdModifier = Modifier
                         .align(Alignment.BottomCenter)
                         .offset(x = walkOffsetX.value.dp)
@@ -407,11 +484,12 @@ fun MainMenuScreen(
             }
         }
 
+        // Online Server IP Dialog
         if (showServerDialog) {
             AlertDialog(
                 onDismissRequest = { showServerDialog = false },
                 containerColor = Color(0xFF183F42),
-                title = { Text("تنظیم آدرس سرور بازی (IP:Port)", color = Color(0xFFFFE0B2)) },
+                title = { Text("آدرس سرور آنلاین (IP:Port)", color = Color(0xFFFFE0B2)) },
                 text = {
                     OutlinedTextField(
                         value = tempHostInput,
@@ -433,17 +511,121 @@ fun MainMenuScreen(
                             showServerDialog = false
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD99B52))
-                    ) {
-                        Text("ذخیره", color = Color(0xFF1B1B1B), fontWeight = FontWeight.Bold)
-                    }
+                    ) { Text("ذخیره", color = Color(0xFF1B1B1B), fontWeight = FontWeight.Bold) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showServerDialog = false }) {
-                        Text("انصراف", color = Color.White)
-                    }
+                    TextButton(onClick = { showServerDialog = false }) { Text("انصراف", color = Color.White) }
                 }
             )
         }
+
+        // Local Wi-Fi Direct Host/Join Dialog
+        if (showLocalWifiDialog) {
+            val myWifiIp = remember { DirectPeerTransport.getLocalWifiIp(context) }
+            AlertDialog(
+                onDismissRequest = { showLocalWifiDialog = false },
+                containerColor = Color(0xFF183F42),
+                title = { Text("بازی محلی روی وای‌فای (بدون اینترنت)", color = Color(0xFFFFE0B2)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("IP این گوشی: $myWifiIp", color = Color(0xFF80CBC4), fontWeight = FontWeight.Bold)
+                        Button(
+                            onClick = {
+                                showLocalWifiDialog = false
+                                onHostLocalWifi()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD99B52))
+                        ) { Text("ساخت اتاق میزبان (Host)", color = Color(0xFF1B1B1B), fontWeight = FontWeight.Bold) }
+
+                        HorizontalDivider(color = Color(0x44FFFFFF))
+                        OutlinedTextField(
+                            value = friendWifiIp,
+                            onValueChange = { friendWifiIp = it },
+                            singleLine = true,
+                            label = { Text("IP گوشی دوست (برای پیوستن)", color = Color.White) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color(0xFFD99B52),
+                                unfocusedBorderColor = Color(0xFF80CBC4)
+                            )
+                        )
+                        Button(
+                            onClick = {
+                                showLocalWifiDialog = false
+                                onJoinLocalWifi(friendWifiIp)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF26A69A))
+                        ) { Text("ورود به اتاق دوست (Join)", color = Color.White, fontWeight = FontWeight.Bold) }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { showLocalWifiDialog = false }) { Text("بستن", color = Color.White) }
+                }
+            )
+        }
+
+        // Bluetooth Friend Host/Join Dialog
+        if (showBluetoothDialog) {
+            AlertDialog(
+                onDismissRequest = { showBluetoothDialog = false },
+                containerColor = Color(0xFF183F42),
+                title = { Text("بازی بلوتوثی با دوست", color = Color(0xFFFFE0B2)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                showBluetoothDialog = false
+                                onHostBluetooth(bluetoothAdapter)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD99B52))
+                        ) { Text("ساخت اتاق بلوتوث (میزبان)", color = Color(0xFF1B1B1B), fontWeight = FontWeight.Bold) }
+
+                        Text("یا انتخاب گوشی دوست از دستگاه‌های جفت‌شده:", color = Color(0xFFE0F2F1), fontSize = 12.sp)
+                        if (pairedDevices.isEmpty()) {
+                            Text("ابتدا دو گوشی را در تنظیمات بلوتوث اندروید جفت (Pair) کنید.", color = Color(0xFFFF8A80), fontSize = 12.sp)
+                        } else {
+                            pairedDevices.take(5).forEach { dev ->
+                                Button(
+                                    onClick = {
+                                        showBluetoothDialog = false
+                                        onJoinBluetooth(dev)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF26A69A))
+                                ) { Text("اتصال به ${dev.name ?: dev.address}", color = Color.White) }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { showBluetoothDialog = false }) { Text("بستن", color = Color.White) }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModePill(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) Color(0xFFD99B52) else Color.Transparent)
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Color(0xFF1B1B1B) else Color(0xFFFFE0B2),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 

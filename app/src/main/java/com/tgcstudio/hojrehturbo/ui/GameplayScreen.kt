@@ -2,6 +2,7 @@ package com.tgcstudio.hojrehturbo.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -18,13 +19,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tgcstudio.hojrehturbo.game.*
-import com.tgcstudio.hojrehturbo.network.HaioClient
+import com.tgcstudio.hojrehturbo.network.MatchTransport
 import kotlinx.coroutines.delay
 import kotlin.random.Random
 
@@ -48,13 +51,17 @@ data class ScorePopup(
 fun GameplayScreen(
     isBotMatch: Boolean,
     isTwoPlayerTest: Boolean = false,
-    haioClient: HaioClient?,
+    transport: MatchTransport?,
     totalCredits: Int,
     gender: PlayerGender,
     incomingOpponentState: Triple<Int, Int, Int>?,
     incomingRottenTick: Int,
     onSellFruitsAndExit: (earnedCredits: Int, matchScore: Int) -> Unit
 ) {
+    val context = LocalContext.current
+    val cleanFrames = remember { sliceSpriteSheet(context, "shagerd_clean", cols = 6, rows = 4, totalFrames = 24) }
+    val broomFrames = remember { sliceSpriteSheet(context, "shagerd_broom", cols = 6, rows = 4, totalFrames = 24) }
+
     var me by remember { mutableStateOf(PlayerState("حجره شما", isBot = false)) }
     var leftEnemy by remember {
         mutableStateOf(PlayerState(if (isBotMatch && !isTwoPlayerTest) "میرزا (ربات)" else "حریف ۱", isBot = isBotMatch && !isTwoPlayerTest))
@@ -74,6 +81,10 @@ fun GameplayScreen(
     var scorePopups by remember { mutableStateOf(listOf<ScorePopup>()) }
     var elapsedSeconds by remember { mutableStateOf(0) }
     var nextId by remember { mutableStateOf(1L) }
+    var shagerdAnimTick by remember { mutableStateOf(0) }
+
+    // Pile Stage 2+ activates Shagerd's broom mode!
+    val isBrooming = me.rottenCapacity >= 20
 
     LaunchedEffect(incomingOpponentState) {
         incomingOpponentState?.let { (enemyIdx, score, rotten) ->
@@ -97,7 +108,7 @@ fun GameplayScreen(
                 targetY = 0.84f
             )
             me = me.copy(rottenCapacity = (me.rottenCapacity + 14).coerceAtMost(me.maxCapacity))
-            haioClient?.sendScoreUpdate(me.score, me.rottenCapacity)
+            transport?.sendScoreUpdate(me.score, me.rottenCapacity)
         }
     }
 
@@ -119,7 +130,14 @@ fun GameplayScreen(
         while (winnerText == null) {
             delay(33L)
             tick++
+            if (tick % 3 == 0) shagerdAnimTick++
             if (tick % 30 == 0) elapsedSeconds++
+
+            // When Shagerd teleports to the Stage 2+ rotten pile with his broom, he actively sweeps away rotten buildup
+            if (tick % 45 == 0 && me.rottenCapacity >= 20) {
+                me = me.copy(rottenCapacity = (me.rottenCapacity - 6).coerceAtLeast(0))
+                transport?.sendScoreUpdate(me.score, me.rottenCapacity)
+            }
 
             val speedMultiplier = 1f + (elapsedSeconds / 8f) * 0.30f
             val spawnInterval = (24 - (elapsedSeconds / 4)).coerceAtLeast(9)
@@ -163,7 +181,7 @@ fun GameplayScreen(
 
             if (addedRotten > 0) {
                 me = me.copy(rottenCapacity = (me.rottenCapacity + addedRotten).coerceAtMost(me.maxCapacity))
-                haioClient?.sendScoreUpdate(me.score, me.rottenCapacity)
+                transport?.sendScoreUpdate(me.score, me.rottenCapacity)
             }
 
             if (isBotMatch && !isTwoPlayerTest && tick % 24 == 0) {
@@ -220,12 +238,51 @@ fun GameplayScreen(
             }
         }
 
+        // Rotten pile splat decal on floor (Stage 1..5)
         val decalLevel = ((me.rottenCapacity / 20) + 1).coerceIn(1, 5)
         if (me.rottenCapacity > 0) {
             AssetImage(
                 name = "decal_splat_$decalLevel",
-                modifier = Modifier.align(Alignment.BottomCenter).size(95.dp).padding(bottom = 12.dp)
+                modifier = Modifier.align(Alignment.BottomCenter).size(105.dp).padding(bottom = 12.dp)
             )
+        }
+
+        // Shagerd Hojreh:
+        // - Stage 0-1 (rotten < 20): Back-facing wiping/cleaning loop inside the Hojreh doorway
+        // - Stage 2+ (rotten >= 20): Teleports onto the rotten pile on the floor and sweeps with his broom
+        if (isBrooming) {
+            val broomMod = Modifier
+                .align(Alignment.BottomCenter)
+                .offset(x = (-18).dp)
+                .size(135.dp)
+                .padding(bottom = 10.dp)
+            if (broomFrames.isNotEmpty()) {
+                Image(
+                    bitmap = broomFrames[shagerdAnimTick % broomFrames.size],
+                    contentDescription = "shagerd_broom",
+                    modifier = broomMod,
+                    contentScale = ContentScale.Fit,
+                    filterQuality = FilterQuality.High
+                )
+            } else {
+                AssetImage(name = "shagerd_lvl1_ouch", modifier = broomMod, fallbackLabel = "جارو")
+            }
+        } else {
+            val cleanMod = Modifier
+                .align(Alignment.BottomCenter)
+                .offset(y = (-72).dp)
+                .size(110.dp)
+            if (cleanFrames.isNotEmpty()) {
+                Image(
+                    bitmap = cleanFrames[shagerdAnimTick % cleanFrames.size],
+                    contentDescription = "shagerd_clean",
+                    modifier = cleanMod,
+                    contentScale = ContentScale.Fit,
+                    filterQuality = FilterQuality.High
+                )
+            } else {
+                AssetImage(name = "shagerd_lvl1_idle", modifier = cleanMod, fallbackLabel = "شاگرد")
+            }
         }
 
         fruits.forEach { fruit ->
@@ -248,7 +305,7 @@ fun GameplayScreen(
                         } else {
                             me = me.copy(rottenCapacity = (me.rottenCapacity + 12).coerceAtMost(100))
                         }
-                        haioClient?.sendScoreUpdate(me.score, me.rottenCapacity)
+                        transport?.sendScoreUpdate(me.score, me.rottenCapacity)
                         fruits = fruits.filterNot { it.id == fruit.id }
                     }
                     .pointerInput(fruit.id) {
@@ -264,7 +321,7 @@ fun GameplayScreen(
                                         targetY = 0.06f
                                     )
                                     leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 14).coerceAtMost(100))
-                                    haioClient?.sendThrowRotten(0)
+                                    transport?.sendThrowRotten(0)
                                     fruits = fruits.filterNot { it.id == fruit.id }
                                 } else if (dragAmount > 15f) {
                                     val targetIdx = if (isTwoPlayerTest) 0 else 1
@@ -279,7 +336,7 @@ fun GameplayScreen(
                                             targetY = 0.06f
                                         )
                                         leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 14).coerceAtMost(100))
-                                        haioClient?.sendThrowRotten(targetIdx)
+                                        transport?.sendThrowRotten(targetIdx)
                                         fruits = fruits.filterNot { it.id == fruit.id }
                                     } else if (!rightEnemy.isEliminated) {
                                         projectiles = projectiles + ThrownProjectile(
@@ -291,7 +348,7 @@ fun GameplayScreen(
                                             targetY = 0.06f
                                         )
                                         rightEnemy = rightEnemy.copy(rottenCapacity = (rightEnemy.rottenCapacity + 14).coerceAtMost(100))
-                                        haioClient?.sendThrowRotten(targetIdx)
+                                        transport?.sendThrowRotten(targetIdx)
                                         fruits = fruits.filterNot { it.id == fruit.id }
                                     }
                                 }
@@ -308,7 +365,6 @@ fun GameplayScreen(
             }
         }
 
-        // Floating +Score popups when healthy fruits are tapped
         scorePopups.forEach { popup ->
             key(popup.id) {
                 val anim = remember { Animatable(0f) }
@@ -357,12 +413,6 @@ fun GameplayScreen(
                 }
             }
         }
-
-        AssetImage(
-            name = if (me.rottenCapacity > 60) "shagerd_lvl1_ouch" else "shagerd_lvl1_idle",
-            modifier = Modifier.align(Alignment.BottomCenter).size(115.dp).padding(bottom = 8.dp),
-            fallbackLabel = "شاگرد"
-        )
 
         if (winnerText != null) {
             val projectedCredits = totalCredits + sessionCreditValue

@@ -7,7 +7,9 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
 import com.tgcstudio.hojrehturbo.game.PlayerGender
 import com.tgcstudio.hojrehturbo.game.PlayerProfileStore
+import com.tgcstudio.hojrehturbo.network.DirectPeerTransport
 import com.tgcstudio.hojrehturbo.network.HaioClient
+import com.tgcstudio.hojrehturbo.network.MatchTransport
 import com.tgcstudio.hojrehturbo.network.SupabaseClient
 import com.tgcstudio.hojrehturbo.ui.AuthScreen
 import com.tgcstudio.hojrehturbo.ui.GameplayScreen
@@ -29,23 +31,25 @@ class MainActivity : ComponentActivity() {
             val scope = rememberCoroutineScope()
 
             var serverHost by remember {
-                mutableStateOf(netPrefs.getString("server_host", "10.234.184.90:3000") ?: "10.234.184.90:3000")
+                mutableStateOf(netPrefs.getString("server_host", "10.226.198.90:3000") ?: "10.226.198.90:3000")
             }
             var searchStatus by remember { mutableStateOf("") }
+            var isOnlineSearch by remember { mutableStateOf(false) }
 
             var inGame by remember { mutableStateOf(false) }
             var isSearching by remember { mutableStateOf(false) }
             var isBotMatch by remember { mutableStateOf(true) }
             var isTwoPlayerTest by remember { mutableStateOf(false) }
-            var haioClient by remember { mutableStateOf<HaioClient?>(null) }
+            var activeTransport by remember { mutableStateOf<MatchTransport?>(null) }
 
             var incomingOpponentState by remember { mutableStateOf<Triple<Int, Int, Int>?>(null) }
             var incomingRottenTick by remember { mutableStateOf(0) }
 
-            LaunchedEffect(isSearching) {
-                if (isSearching) {
+            // Bot fallback applies only to Online queue after 12s (Local Wi-Fi & Bluetooth wait patiently for friend)
+            LaunchedEffect(isSearching, isOnlineSearch) {
+                if (isSearching && isOnlineSearch) {
                     delay(12000L)
-                    if (isSearching) {
+                    if (isSearching && isOnlineSearch) {
                         isSearching = false
                         isBotMatch = true
                         isTwoPlayerTest = false
@@ -81,8 +85,9 @@ class MainActivity : ComponentActivity() {
                         profileStore.saveProfile(updated)
                         scope.launch { SupabaseClient.syncProfile(updated) }
                     },
-                    onPlayClicked = {
+                    onPlayOnline = {
                         isSearching = true
+                        isOnlineSearch = true
                         searchStatus = ""
                         incomingOpponentState = null
                         incomingRottenTick = 0
@@ -97,22 +102,109 @@ class MainActivity : ComponentActivity() {
                             onOpponentEvent = { idx, score, rotten ->
                                 incomingOpponentState = Triple(idx, score, rotten)
                             },
-                            onReceiveRotten = {
-                                incomingRottenTick++
-                            },
-                            onStatusChanged = { status ->
-                                searchStatus = status
-                            }
+                            onReceiveRotten = { incomingRottenTick++ },
+                            onStatusChanged = { searchStatus = it }
                         )
-                        haioClient = client
+                        activeTransport = client
                         client.findMatch(profile.username)
+                    },
+                    onHostLocalWifi = {
+                        isSearching = true
+                        isOnlineSearch = false
+                        incomingOpponentState = null
+                        incomingRottenTick = 0
+                        val peer = DirectPeerTransport(
+                            onMatchFound = { _, _ ->
+                                isBotMatch = true
+                                isTwoPlayerTest = true
+                                isSearching = false
+                                inGame = true
+                            },
+                            onOpponentEvent = { idx, score, rotten ->
+                                incomingOpponentState = Triple(idx, score, rotten)
+                            },
+                            onReceiveRotten = { incomingRottenTick++ },
+                            onStatusChanged = { searchStatus = it }
+                        )
+                        activeTransport = peer
+                        peer.hostWifi(DirectPeerTransport.getLocalWifiIp(this))
+                    },
+                    onJoinLocalWifi = { friendIp ->
+                        isSearching = true
+                        isOnlineSearch = false
+                        incomingOpponentState = null
+                        incomingRottenTick = 0
+                        val peer = DirectPeerTransport(
+                            onMatchFound = { _, _ ->
+                                isBotMatch = true
+                                isTwoPlayerTest = true
+                                isSearching = false
+                                inGame = true
+                            },
+                            onOpponentEvent = { idx, score, rotten ->
+                                incomingOpponentState = Triple(idx, score, rotten)
+                            },
+                            onReceiveRotten = { incomingRottenTick++ },
+                            onStatusChanged = { searchStatus = it }
+                        )
+                        activeTransport = peer
+                        peer.joinWifi(friendIp)
+                    },
+                    onHostBluetooth = { adapter ->
+                        isSearching = true
+                        isOnlineSearch = false
+                        incomingOpponentState = null
+                        incomingRottenTick = 0
+                        val peer = DirectPeerTransport(
+                            onMatchFound = { _, _ ->
+                                isBotMatch = true
+                                isTwoPlayerTest = true
+                                isSearching = false
+                                inGame = true
+                            },
+                            onOpponentEvent = { idx, score, rotten ->
+                                incomingOpponentState = Triple(idx, score, rotten)
+                            },
+                            onReceiveRotten = { incomingRottenTick++ },
+                            onStatusChanged = { searchStatus = it }
+                        )
+                        activeTransport = peer
+                        peer.hostBluetooth(adapter)
+                    },
+                    onJoinBluetooth = { device ->
+                        isSearching = true
+                        isOnlineSearch = false
+                        incomingOpponentState = null
+                        incomingRottenTick = 0
+                        val peer = DirectPeerTransport(
+                            onMatchFound = { _, _ ->
+                                isBotMatch = true
+                                isTwoPlayerTest = true
+                                isSearching = false
+                                inGame = true
+                            },
+                            onOpponentEvent = { idx, score, rotten ->
+                                incomingOpponentState = Triple(idx, score, rotten)
+                            },
+                            onReceiveRotten = { incomingRottenTick++ },
+                            onStatusChanged = { searchStatus = it }
+                        )
+                        activeTransport = peer
+                        peer.joinBluetooth(device)
+                    },
+                    onCancelSearch = {
+                        activeTransport?.close()
+                        activeTransport = null
+                        isSearching = false
+                        isOnlineSearch = false
+                        searchStatus = ""
                     }
                 )
             } else {
                 GameplayScreen(
                     isBotMatch = isBotMatch,
                     isTwoPlayerTest = isTwoPlayerTest,
-                    haioClient = haioClient,
+                    transport = activeTransport,
                     totalCredits = profile.totalCredits,
                     gender = profile.gender,
                     incomingOpponentState = incomingOpponentState,
@@ -126,8 +218,8 @@ class MainActivity : ComponentActivity() {
                         profileStore.saveProfile(updated)
                         scope.launch { SupabaseClient.syncProfile(updated) }
 
-                        haioClient?.close()
-                        haioClient = null
+                        activeTransport?.close()
+                        activeTransport = null
                         inGame = false
                     }
                 )
