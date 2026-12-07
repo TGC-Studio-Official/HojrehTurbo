@@ -239,9 +239,9 @@ class DirectPeerTransport(
                 val sock = btServer!!.accept()
                 btSocket = sock
                 btServer?.close()
-                writer = PrintWriter(sock.outputStream, true)
+                writer = PrintWriter(sock.getOutputStream(), true)
                 mainHandler.post { onMatchFound(true, "bt_room") }
-                listenLines(BufferedReader(InputStreamReader(sock.inputStream())))
+                listenLines(BufferedReader(InputStreamReader(sock.getInputStream()())))
             } catch (e: Exception) {
                 if (running) mainHandler.post { onStatusChanged("خطای بلوتوث: ${e.message}") }
             }
@@ -257,9 +257,9 @@ class DirectPeerTransport(
                 val sock = device.createInsecureRfcommSocketToServiceRecord(BT_SERVICE_UUID)
                 sock.connect()
                 btSocket = sock
-                writer = PrintWriter(sock.outputStream, true)
+                writer = PrintWriter(sock.getOutputStream(), true)
                 mainHandler.post { onMatchFound(true, "bt_room") }
-                listenLines(BufferedReader(InputStreamReader(sock.inputStream())))
+                listenLines(BufferedReader(InputStreamReader(sock.getInputStream()())))
             } catch (e: Exception) {
                 if (running) mainHandler.post { onStatusChanged("اتصال ناموفق: مطمئن شوید دوستتان ابتدا اتاق بلوتوث ساخته است") }
             }
