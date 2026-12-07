@@ -241,7 +241,7 @@ class DirectPeerTransport(
                 btServer?.close()
                 writer = PrintWriter(sock.getOutputStream(), true)
                 mainHandler.post { onMatchFound(true, "bt_room") }
-                listenLines(BufferedReader(InputStreamReader(sock.getInputStream()())))
+                listenLines(BufferedReader(InputStreamReader(sock.inputStream)))
             } catch (e: Exception) {
                 if (running) mainHandler.post { onStatusChanged("خطای بلوتوث: ${e.message}") }
             }
@@ -259,7 +259,7 @@ class DirectPeerTransport(
                 btSocket = sock
                 writer = PrintWriter(sock.getOutputStream(), true)
                 mainHandler.post { onMatchFound(true, "bt_room") }
-                listenLines(BufferedReader(InputStreamReader(sock.getInputStream()())))
+                listenLines(BufferedReader(InputStreamReader(sock.inputStream)))
             } catch (e: Exception) {
                 if (running) mainHandler.post { onStatusChanged("اتصال ناموفق: مطمئن شوید دوستتان ابتدا اتاق بلوتوث ساخته است") }
             }
