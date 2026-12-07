@@ -22,8 +22,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -39,9 +41,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.tgcstudio.hojrehturbo.game.BazaarTitle
 import com.tgcstudio.hojrehturbo.game.PlayerProfileData
 import com.tgcstudio.hojrehturbo.game.ProgressionSystem
@@ -105,7 +109,6 @@ fun MainMenuScreen(
         bm?.adapter
     }
 
-    // Built-in Bluetooth nearby device discovery receiver (no manual pairing required)
     DisposableEffect(showBluetoothDialog) {
         if (!showBluetoothDialog || bluetoothAdapter == null) {
             onDispose {}
@@ -165,7 +168,6 @@ fun MainMenuScreen(
         showBluetoothDialog = true
     }
 
-    // Background Music Player
     DisposableEffect(Unit) {
         val bgmId = context.resources.getIdentifier("bgm_main_menu", "raw", context.packageName)
         val player = if (bgmId != 0) {
@@ -184,7 +186,6 @@ fun MainMenuScreen(
         }
     }
 
-    // Full-duration sprite sheets: Walk (8x6 = 48 frames), Dance 1 & Dance 2 (6x6 = 36 frames)
     val walkFrames = remember {
         val hq = sliceSpriteSheet(context, "shagerd_walk_hq", cols = 8, rows = 6, totalFrames = 48)
         if (hq.isNotEmpty()) hq else sliceSpriteSheet(context, "shagerd_lvl1_walk", cols = 10, rows = 7, totalFrames = 62)
@@ -197,7 +198,6 @@ fun MainMenuScreen(
     var currentFrameIdx by remember { mutableStateOf(0) }
     val walkOffsetX = remember { Animatable(if (walkFrames.isNotEmpty()) -175f else 0f) }
 
-    // Walk-in sequence synchronized 1:1 across all 48 frames so feet never slide
     LaunchedEffect(walkFrames) {
         if (walkFrames.isNotEmpty() && shagerdMode == 0) {
             val totalSteps = walkFrames.size
@@ -209,11 +209,12 @@ fun MainMenuScreen(
                 delay(45L)
             }
             walkOffsetX.snapTo(0f)
+            currentFrameIdx = walkFrames.lastIndex
             isWalkingIn = false
         }
     }
 
-    // Full 36-frame Easter-Egg Dance loop
+    // Natural 1x dance tempo (150ms per frame across 36 frames = ~5.4s per loop)
     LaunchedEffect(shagerdMode) {
         if (shagerdMode == 1 || shagerdMode == 2) {
             isWalkingIn = false
@@ -224,7 +225,7 @@ fun MainMenuScreen(
                 while (shagerdMode == 1 || shagerdMode == 2) {
                     currentFrameIdx = f % activeFrames.size
                     f++
-                    delay(65L)
+                    delay(150L)
                 }
             }
         }
@@ -237,7 +238,7 @@ fun MainMenuScreen(
         listOf(Color(0xFFA6632E), Color(0xFFE0A458), Color(0xFFB87333))
     )
     val panelBgBrush = Brush.verticalGradient(
-        listOf(Color(0xEE183F42), Color(0xEE0F292B))
+        listOf(Color(0xF5183F42), Color(0xF50C2325))
     )
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF2B1B12))) {
@@ -278,11 +279,11 @@ fun MainMenuScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xDD143639))
-                                .border(1.5.dp, Color(0xFFD99B52), RoundedCornerShape(12.dp))
-                                .padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xEE143639))
+                                .border(1.5.dp, copperBorderBrush, RoundedCornerShape(14.dp))
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             ModePill("آنلاین", selectedMode == 0) { selectedMode = 0 }
                             ModePill("وای‌فای", selectedMode == 1) { selectedMode = 1 }
@@ -294,7 +295,7 @@ fun MainMenuScreen(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xBB183F42))
+                                    .background(Color(0xCC183F42))
                                     .border(1.dp, Color(0xFFD99B52), RoundedCornerShape(8.dp))
                                     .clickable { showServerDialog = true }
                                     .padding(horizontal = 8.dp, vertical = 2.dp)
@@ -318,10 +319,11 @@ fun MainMenuScreen(
                 if (isSearching) {
                     Column(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(18.dp))
+                            .fillMaxWidth(0.86f)
+                            .clip(RoundedCornerShape(20.dp))
                             .background(panelBgBrush)
-                            .border(2.dp, copperBorderBrush, RoundedCornerShape(18.dp))
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                            .border(2.dp, copperBorderBrush, RoundedCornerShape(20.dp))
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
@@ -331,17 +333,31 @@ fun MainMenuScreen(
                             fontWeight = FontWeight.Bold
                         )
                         if (searchStatus.isNotEmpty()) {
-                            Spacer(Modifier.height(6.dp))
-                            Text(text = searchStatus, color = Color(0xFF80CBC4), fontSize = 13.sp)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = searchStatus,
+                                color = Color(0xFF80CBC4),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.Center
+                            )
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "لغو جستجو ✕",
-                            color = Color(0xFFFF8A80),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable { onCancelSearch() }
-                        )
+                        Spacer(Modifier.height(12.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0x33FF5252))
+                                .border(1.dp, Color(0xFFFF8A80), RoundedCornerShape(10.dp))
+                                .clickable { onCancelSearch() }
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "لغو جستجو ✕",
+                                color = Color(0xFFFF8A80),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 } else {
                     AssetImage(
@@ -416,10 +432,16 @@ fun MainMenuScreen(
                                 filterQuality = FilterQuality.High
                             )
                         }
-                        isWalkingIn && walkFrames.isNotEmpty() -> {
+                        walkFrames.isNotEmpty() -> {
+                            // Uses walkFrames while walking AND holds walkFrames.last() once arrived so zero hitch occurs
+                            val frameBitmap = if (isWalkingIn) {
+                                walkFrames[currentFrameIdx % walkFrames.size]
+                            } else {
+                                walkFrames.last()
+                            }
                             Image(
-                                bitmap = walkFrames[currentFrameIdx % walkFrames.size],
-                                contentDescription = "shagerd_walk",
+                                bitmap = frameBitmap,
+                                contentDescription = "shagerd_walk_idle",
                                 modifier = shagerdModifier,
                                 contentScale = ContentScale.Fit,
                                 filterQuality = FilterQuality.High
@@ -538,162 +560,297 @@ fun MainMenuScreen(
             }
         }
 
-        // Online Server IP Dialog
+        // Custom Bazaar-Themed Online Server Dialog
         if (showServerDialog) {
-            AlertDialog(
-                onDismissRequest = { showServerDialog = false },
-                containerColor = Color(0xFF183F42),
-                title = { Text("آدرس سرور آنلاین (IP:Port)", color = Color(0xFFFFE0B2)) },
-                text = {
-                    OutlinedTextField(
-                        value = tempHostInput,
-                        onValueChange = { tempHostInput = it },
-                        singleLine = true,
-                        label = { Text("مثال: 10.226.198.90:3000", color = Color.White) },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = Color(0xFFD99B52),
-                            unfocusedBorderColor = Color(0xFF80CBC4)
-                        )
+            BazaarModalDialog(
+                title = "تنظیم سرور آنلاین",
+                subtitle = "آدرس IP و پورت سرور مرکزی را وارد کنید",
+                onDismiss = { showServerDialog = false }
+            ) {
+                OutlinedTextField(
+                    value = tempHostInput,
+                    onValueChange = { tempHostInput = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("مثال: 10.226.198.90:3000", color = Color(0xFFB2DFDB)) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = Color(0xFFD99B52),
+                        unfocusedBorderColor = Color(0xFF4DB6AC)
                     )
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            onServerHostChanged(tempHostInput.trim())
-                            showServerDialog = false
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD99B52))
-                    ) { Text("ذخیره", color = Color(0xFF1B1B1B), fontWeight = FontWeight.Bold) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showServerDialog = false }) { Text("انصراف", color = Color.White) }
-                }
-            )
-        }
-
-        // Local Wi-Fi 4-Digit PIN Dialog (Zero IP Address Required!)
-        if (showLocalWifiDialog) {
-            AlertDialog(
-                onDismissRequest = { showLocalWifiDialog = false },
-                containerColor = Color(0xFF183F42),
-                title = { Text("بازی محلی با کد ۴ رقمی (وای‌فای)", color = Color(0xFFFFE0B2)) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = {
-                                showLocalWifiDialog = false
-                                onHostLocalWifi()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD99B52))
-                        ) { Text("ساخت اتاق و دریافت کد ۴ رقمی", color = Color(0xFF1B1B1B), fontWeight = FontWeight.Bold) }
-
-                        HorizontalDivider(color = Color(0x44FFFFFF))
-                        OutlinedTextField(
-                            value = roomPinInput,
-                            onValueChange = { if (it.length <= 4) roomPinInput = it.filter { ch -> ch.isDigit() } },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            label = { Text("کد ۴ رقمی اتاق دوست", color = Color.White) },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                focusedBorderColor = Color(0xFFD99B52),
-                                unfocusedBorderColor = Color(0xFF80CBC4)
-                            )
-                        )
-                        Button(
-                            onClick = {
-                                if (roomPinInput.length == 4) {
-                                    showLocalWifiDialog = false
-                                    onJoinLocalWifi(roomPinInput)
-                                }
-                            },
-                            enabled = roomPinInput.length == 4,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF26A69A))
-                        ) { Text("ورود با کد اتاق", color = Color.White, fontWeight = FontWeight.Bold) }
+                )
+                Spacer(Modifier.height(14.dp))
+                BazaarActionButton(
+                    text = "ذخیره آدرس سرور",
+                    isPrimary = true,
+                    onClick = {
+                        onServerHostChanged(tempHostInput.trim())
+                        showServerDialog = false
                     }
-                },
-                confirmButton = {},
-                dismissButton = {
-                    TextButton(onClick = { showLocalWifiDialog = false }) { Text("بستن", color = Color.White) }
-                }
-            )
+                )
+            }
         }
 
-        // Built-In Nearby Bluetooth Scanner Dialog (No Manual Pairing Needed!)
-        if (showBluetoothDialog) {
-            AlertDialog(
-                onDismissRequest = { showBluetoothDialog = false },
-                containerColor = Color(0xFF183F42),
-                title = { Text("بازی بلوتوثی با دوست (اسکن خودکار)", color = Color(0xFFFFE0B2)) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                showBluetoothDialog = false
-                                onHostBluetooth(bluetoothAdapter)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD99B52))
-                        ) { Text("ساخت اتاق بلوتوث (میزبان)", color = Color(0xFF1B1B1B), fontWeight = FontWeight.Bold) }
+        // Custom Bazaar-Themed Local Wi-Fi 4-Digit PIN Modal
+        if (showLocalWifiDialog) {
+            BazaarModalDialog(
+                title = "رقابت محلی روی وای‌فای",
+                subtitle = "بدون نیاز به اینترنت — هر دو گوشی به یک وای‌فای وصل باشند",
+                onDismiss = { showLocalWifiDialog = false }
+            ) {
+                BazaarActionButton(
+                    text = "ساخت حجره میزبان و دریافت کد ۴ رقمی",
+                    isPrimary = true,
+                    onClick = {
+                        showLocalWifiDialog = false
+                        onHostLocalWifi()
+                    }
+                )
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                Spacer(Modifier.height(14.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = Color(0x44D99B52))
+                    Text("  یا ورود با کد دوست  ", color = Color(0xFFE6C8A0), fontSize = 12.sp)
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = Color(0x44D99B52))
+                }
+                Spacer(Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = roomPinInput,
+                    onValueChange = { if (it.length <= 4) roomPinInput = it.filter { ch -> ch.isDigit() } },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    textStyle = LocalTextStyle.current.copy(
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        letterSpacing = 6.sp
+                    ),
+                    label = { Text("کد ۴ رقمی اتاق میزبان", color = Color(0xFFB2DFDB)) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color(0xFFFFE082),
+                        unfocusedTextColor = Color(0xFFFFE082),
+                        focusedBorderColor = Color(0xFFD99B52),
+                        unfocusedBorderColor = Color(0xFF4DB6AC)
+                    )
+                )
+
+                Spacer(Modifier.height(10.dp))
+                BazaarActionButton(
+                    text = "پیوستن به اتاق دوست",
+                    isPrimary = false,
+                    enabled = roomPinInput.length == 4,
+                    onClick = {
+                        showLocalWifiDialog = false
+                        onJoinLocalWifi(roomPinInput)
+                    }
+                )
+            }
+        }
+
+        // Custom Bazaar-Themed Bluetooth Nearby Scanner Modal
+        if (showBluetoothDialog) {
+            BazaarModalDialog(
+                title = "رقابت بلوتوثی با دوست",
+                subtitle = "اتصال مستقیم نزدیک بدون نیاز به اینترنت و وای‌فای",
+                onDismiss = { showBluetoothDialog = false }
+            ) {
+                BazaarActionButton(
+                    text = "ساخت اتاق بلوتوث (میزبان)",
+                    isPrimary = true,
+                    onClick = {
+                        showBluetoothDialog = false
+                        onHostBluetooth(bluetoothAdapter)
+                    }
+                )
+
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isScanningBt) "در حال جستجوی گوشی‌های اطراف..." else "گوشی‌های نزدیک یافت‌شده:",
+                        color = Color(0xFF80CBC4),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0x33D99B52))
+                            .border(1.dp, Color(0xFFD99B52), RoundedCornerShape(8.dp))
+                            .clickable {
+                                try {
+                                    bluetoothAdapter?.cancelDiscovery()
+                                    bluetoothAdapter?.startDiscovery()
+                                    isScanningBt = true
+                                } catch (_: Exception) {}
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text("اسکن مجدد ↻", color = Color(0xFFFFE0B2), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 180.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (discoveredDevices.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0x440A1D1F))
+                                .padding(14.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = if (isScanningBt) "در حال اسکن گوشی‌های اطراف..." else "دستگاه‌های یافت‌شده:",
-                                color = Color(0xFF80CBC4),
-                                fontSize = 12.sp
-                            )
-                            Text(
-                                text = "اسکن مجدد ↻",
-                                color = Color(0xFFFFE0B2),
+                                text = "بلوتوث دوستتان روشن باشد و در همین صفحه منتظر بماند...",
+                                color = Color(0xFFD7CCC8),
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clickable {
-                                    try {
-                                        bluetoothAdapter?.cancelDiscovery()
-                                        bluetoothAdapter?.startDiscovery()
-                                        isScanningBt = true
-                                    } catch (_: Exception) {}
-                                }
+                                textAlign = TextAlign.Center
                             )
                         }
-
-                        if (discoveredDevices.isEmpty()) {
-                            Text("در حال جستجوی گوشی‌های نزدیک...", color = Color(0xFFE0F2F1), fontSize = 12.sp)
-                        } else {
-                            discoveredDevices.take(6).forEach { dev ->
-                                Button(
-                                    onClick = {
+                    } else {
+                        discoveredDevices.take(8).forEach { dev ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xAA0E2C2F))
+                                    .border(1.dp, Color(0xFF4DB6AC), RoundedCornerShape(12.dp))
+                                    .clickable {
                                         showBluetoothDialog = false
                                         onJoinBluetooth(bluetoothAdapter, dev)
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF26A69A))
-                                ) {
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "اتصال به ${dev.name ?: dev.address}",
+                                        text = dev.name ?: "دستگاه ناشناس",
                                         color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
                                         maxLines = 1
                                     )
+                                    Text(
+                                        text = dev.address,
+                                        color = Color(0xFF80CBC4),
+                                        fontSize = 10.sp
+                                    )
                                 }
+                                Text(
+                                    text = "اتصال ←",
+                                    color = Color(0xFFFFD54F),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
                             }
                         }
                     }
-                },
-                confirmButton = {},
-                dismissButton = {
-                    TextButton(onClick = { showBluetoothDialog = false }) { Text("بستن", color = Color.White) }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BazaarModalDialog(
+    title: String,
+    subtitle: String,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val copperBorder = Brush.horizontalGradient(
+        listOf(Color(0xFF8C5327), Color(0xFFE5AA5E), Color(0xFF8C5327))
+    )
+    val bgBrush = Brush.verticalGradient(
+        listOf(Color(0xFA1A4548), Color(0xFA0D2527))
+    )
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(bgBrush)
+                .border(2.5.dp, copperBorder, RoundedCornerShape(24.dp))
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = title,
+                color = Color(0xFFFFE082),
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = subtitle,
+                color = Color(0xFFB2DFDB),
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(16.dp))
+
+            content()
+
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "بستن پنجره",
+                color = Color(0xFFE6C8A0),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clickable { onDismiss() }
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
             )
         }
+    }
+}
+
+@Composable
+private fun BazaarActionButton(
+    text: String,
+    isPrimary: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val fill = when {
+        !enabled -> Brush.horizontalGradient(listOf(Color(0xFF37474F), Color(0xFF455A64)))
+        isPrimary -> Brush.horizontalGradient(listOf(Color(0xFFB87333), Color(0xFFE5AA5E), Color(0xFFB87333)))
+        else -> Brush.horizontalGradient(listOf(Color(0xFF00695C), Color(0xFF26A69A), Color(0xFF00695C)))
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(fill)
+            .border(1.5.dp, if (enabled) Color(0xFFFFE0B2) else Color(0x44FFFFFF), RoundedCornerShape(14.dp))
+            .then(if (enabled) Modifier.clickable { onClick() } else Modifier)
+            .padding(vertical = 12.dp, horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            color = if (!enabled) Color(0x88FFFFFF) else if (isPrimary) Color(0xFF1B120B) else Color.White,
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+            textAlign = TextAlign.Center
+        )
     }
 }
 
@@ -701,15 +858,15 @@ fun MainMenuScreen(
 private fun ModePill(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(9.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(if (selected) Color(0xFFD99B52) else Color.Transparent)
             .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .padding(horizontal = 12.dp, vertical = 5.dp)
     ) {
         Text(
             text = label,
             color = if (selected) Color(0xFF1B1B1B) else Color(0xFFFFE0B2),
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Bold
         )
     }
