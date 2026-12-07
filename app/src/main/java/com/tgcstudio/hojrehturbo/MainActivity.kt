@@ -45,7 +45,6 @@ class MainActivity : ComponentActivity() {
             var incomingOpponentState by remember { mutableStateOf<Triple<Int, Int, Int>?>(null) }
             var incomingRottenTick by remember { mutableStateOf(0) }
 
-            // Bot fallback applies only to Online queue after 12s (Local Wi-Fi & Bluetooth wait patiently for friend)
             LaunchedEffect(isSearching, isOnlineSearch) {
                 if (isSearching && isOnlineSearch) {
                     delay(12000L)
@@ -113,6 +112,7 @@ class MainActivity : ComponentActivity() {
                         isOnlineSearch = false
                         incomingOpponentState = null
                         incomingRottenTick = 0
+                        val pin = DirectPeerTransport.generatePin()
                         val peer = DirectPeerTransport(
                             onMatchFound = { _, _ ->
                                 isBotMatch = true
@@ -127,9 +127,9 @@ class MainActivity : ComponentActivity() {
                             onStatusChanged = { searchStatus = it }
                         )
                         activeTransport = peer
-                        peer.hostWifi(DirectPeerTransport.getLocalWifiIp(this))
+                        peer.hostWifiWithPin(pin)
                     },
-                    onJoinLocalWifi = { friendIp ->
+                    onJoinLocalWifi = { pin ->
                         isSearching = true
                         isOnlineSearch = false
                         incomingOpponentState = null
@@ -148,7 +148,7 @@ class MainActivity : ComponentActivity() {
                             onStatusChanged = { searchStatus = it }
                         )
                         activeTransport = peer
-                        peer.joinWifi(friendIp)
+                        peer.joinWifiWithPin(pin)
                     },
                     onHostBluetooth = { adapter ->
                         isSearching = true
@@ -171,7 +171,7 @@ class MainActivity : ComponentActivity() {
                         activeTransport = peer
                         peer.hostBluetooth(adapter)
                     },
-                    onJoinBluetooth = { device ->
+                    onJoinBluetooth = { adapter, device ->
                         isSearching = true
                         isOnlineSearch = false
                         incomingOpponentState = null
@@ -190,7 +190,7 @@ class MainActivity : ComponentActivity() {
                             onStatusChanged = { searchStatus = it }
                         )
                         activeTransport = peer
-                        peer.joinBluetooth(device)
+                        peer.joinBluetooth(adapter, device)
                     },
                     onCancelSearch = {
                         activeTransport?.close()

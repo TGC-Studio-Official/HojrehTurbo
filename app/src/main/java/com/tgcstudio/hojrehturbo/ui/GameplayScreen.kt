@@ -84,7 +84,7 @@ fun GameplayScreen(
     var shagerdAnimTick by remember { mutableStateOf(0) }
 
     // Pile Stage 2+ activates Shagerd's broom mode!
-    val isBrooming = me.rottenCapacity >= 20
+    val isBrooming = me.rottenCapacity >= 40
 
     LaunchedEffect(incomingOpponentState) {
         incomingOpponentState?.let { (enemyIdx, score, rotten) ->
@@ -134,7 +134,7 @@ fun GameplayScreen(
             if (tick % 30 == 0) elapsedSeconds++
 
             // When Shagerd teleports to the Stage 2+ rotten pile with his broom, he actively sweeps away rotten buildup
-            if (tick % 45 == 0 && me.rottenCapacity >= 20) {
+            if (tick % 45 == 0 && me.rottenCapacity >= 40) {
                 me = me.copy(rottenCapacity = (me.rottenCapacity - 6).coerceAtLeast(0))
                 transport?.sendScoreUpdate(me.score, me.rottenCapacity)
             }
@@ -269,9 +269,9 @@ fun GameplayScreen(
             }
         } else {
             val cleanMod = Modifier
-                .align(Alignment.BottomCenter)
-                .offset(y = (-72).dp)
-                .size(110.dp)
+                .align(Alignment.Center)
+                .offset(y = 28.dp)
+                .size(84.dp)
             if (cleanFrames.isNotEmpty()) {
                 Image(
                     bitmap = cleanFrames[shagerdAnimTick % cleanFrames.size],

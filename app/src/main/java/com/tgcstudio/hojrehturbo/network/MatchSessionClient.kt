@@ -5,8 +5,6 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothServerSocket
 import android.bluetooth.BluetoothSocket
-import android.content.Context
-import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
 import okhttp3.OkHttpClient
@@ -18,11 +16,16 @@ import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.PrintWriter
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.random.Random
 
 interface MatchTransport {
     fun sendScoreUpdate(score: Int, rotten: Int)
@@ -113,8 +116,8 @@ class HaioClient(
 }
 
 /**
- * Direct Phone-to-Phone Local Wi-Fi (TCP) & Classic Bluetooth RFCOMM Transport
- * Allows 2 friends to play 1v1 without any external server or internet!
+ * Direct Phone-to-Phone Local Wi-Fi (4-Digit PIN UDP Discovery + TCP)
+ * & Classic Bluetooth Insecure RFCOMM (No Manual Pairing Required)
  */
 class DirectPeerTransport(
     private val onMatchFound: (isBotMatch: Boolean, roomId: String) -> Unit,
@@ -126,55 +129,98 @@ class DirectPeerTransport(
     private var writer: PrintWriter? = null
     private var tcpServer: ServerSocket? = null
     private var tcpSocket: Socket? = null
+    private var udpSocket: DatagramSocket? = null
     private var btServer: BluetoothServerSocket? = null
     private var btSocket: BluetoothSocket? = null
     @Volatile private var running = true
 
     companion object {
         const val LOCAL_WIFI_PORT = 34567
+        const val UDP_DISCOVERY_PORT = 34568
         val BT_SERVICE_UUID: UUID = UUID.fromString("8ce255c0-200a-11e0-ac64-0800200c9a66")
 
-        @Suppress("DEPRECATION")
-        fun getLocalWifiIp(context: Context): String {
-            return try {
-                val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-                val ip = wm.connectionInfo.ipAddress
-                if (ip == 0) "192.168.1.x"
-                else "${ip and 0xff}.${ip shr 8 and 0xff}.${ip shr 16 and 0xff}.${ip shr 24 and 0xff}"
-            } catch (_: Exception) {
-                "192.168.1.x"
-            }
-        }
+        fun generatePin(): String = Random.nextInt(1000, 9999).toString()
     }
 
-    fun hostWifi(localIp: String) {
+    fun hostWifiWithPin(pin: String) {
         thread(isDaemon = true) {
             try {
                 tcpServer = ServerSocket(LOCAL_WIFI_PORT)
-                mainHandler.post { onStatusChanged("میزبان وای‌فای فعال شد!\nIP شما: $localIp\nمنتظر اتصال دوست...") }
+                mainHandler.post {
+                    onStatusChanged("کد اتاق شما:  $pin\nدوست شما این کد ۴ رقمی را وارد کند...")
+                }
+
+                // Listen for UDP PIN lookup broadcasts from friends on the same Wi-Fi
+                thread(isDaemon = true) {
+                    try {
+                        udpSocket = DatagramSocket(UDP_DISCOVERY_PORT).apply { broadcast = true }
+                        val buf = ByteArray(256)
+                        while (running && tcpSocket == null) {
+                            val packet = DatagramPacket(buf, buf.size)
+                            udpSocket?.receive(packet)
+                            val msg = String(packet.data, 0, packet.length).trim()
+                            if (msg == "HOJREH_FIND:$pin") {
+                                val reply = "HOJREH_HERE:$pin".toByteArray()
+                                udpSocket?.send(DatagramPacket(reply, reply.size, packet.address, packet.port))
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+
                 val client = tcpServer!!.accept()
                 tcpSocket = client
+                try { udpSocket?.close() } catch (_: Exception) {}
                 writer = PrintWriter(client.getOutputStream(), true)
-                mainHandler.post { onMatchFound(true, "wifi_room") }
+                mainHandler.post { onMatchFound(true, "wifi_pin_$pin") }
                 listenLines(BufferedReader(InputStreamReader(client.getInputStream())))
             } catch (e: Exception) {
-                if (running) mainHandler.post { onStatusChanged("خطای وای‌فای: ${e.message}") }
+                if (running) mainHandler.post { onStatusChanged("خطای اتاق وای‌فای: ${e.message}") }
             }
         }
     }
 
-    fun joinWifi(hostIp: String) {
+    fun joinWifiWithPin(pin: String) {
         thread(isDaemon = true) {
+            val cleanPin = pin.trim()
             try {
-                val cleanIp = hostIp.substringBefore(":").trim()
-                mainHandler.post { onStatusChanged("در حال اتصال به $cleanIp ...") }
-                val client = Socket(cleanIp, LOCAL_WIFI_PORT)
+                mainHandler.post { onStatusChanged("جستجوی اتاق با کد $cleanPin ...") }
+                val socket = DatagramSocket().apply {
+                    broadcast = true
+                    soTimeout = 1500
+                }
+                val query = "HOJREH_FIND:$cleanPin".toByteArray()
+                var hostAddress: InetAddress? = null
+
+                for (attempt in 1..4) {
+                    if (!running) break
+                    socket.send(DatagramPacket(query, query.size, InetAddress.getByName("255.255.255.255"), UDP_DISCOVERY_PORT))
+                    try {
+                        val buf = ByteArray(256)
+                        val resp = DatagramPacket(buf, buf.size)
+                        socket.receive(resp)
+                        val text = String(resp.data, 0, resp.length).trim()
+                        if (text == "HOJREH_HERE:$cleanPin") {
+                            hostAddress = resp.address
+                            break
+                        }
+                    } catch (_: Exception) {}
+                }
+                socket.close()
+
+                if (hostAddress == null) {
+                    mainHandler.post { onStatusChanged("اتاقی با کد $cleanPin پیدا نشد. مطمئن شوید هر دو به یک وای‌فای وصل هستید.") }
+                    return@thread
+                }
+
+                mainHandler.post { onStatusChanged("اتاق پیدا شد! در حال ورود...") }
+                val client = Socket()
+                client.connect(InetSocketAddress(hostAddress, LOCAL_WIFI_PORT), 4000)
                 tcpSocket = client
                 writer = PrintWriter(client.getOutputStream(), true)
-                mainHandler.post { onMatchFound(true, "wifi_room") }
+                mainHandler.post { onMatchFound(true, "wifi_pin_$cleanPin") }
                 listenLines(BufferedReader(InputStreamReader(client.getInputStream())))
             } catch (e: Exception) {
-                if (running) mainHandler.post { onStatusChanged("عدم اتصال به میزبان: ${e.message}") }
+                if (running) mainHandler.post { onStatusChanged("خطا در اتصال با کد $cleanPin: ${e.message}") }
             }
         }
     }
@@ -187,14 +233,15 @@ class DirectPeerTransport(
         }
         thread(isDaemon = true) {
             try {
-                btServer = adapter.listenUsingRfcommWithServiceRecord("HojrehTurboBT", BT_SERVICE_UUID)
-                mainHandler.post { onStatusChanged("اتاق بلوتوث ساخته شد!\nدوست شما از لیست دستگاه‌های جفت‌شده متصل شود...") }
+                // Insecure RFCOMM allows instant friend connection without Android PIN pairing dialog
+                btServer = adapter.listenUsingInsecureRfcommWithServiceRecord("HojrehTurboBT", BT_SERVICE_UUID)
+                mainHandler.post { onStatusChanged("اتاق بلوتوث آماده است!\nدوست شما دکمه اسکن بلوتوث را بزند...") }
                 val sock = btServer!!.accept()
                 btSocket = sock
                 btServer?.close()
                 writer = PrintWriter(sock.outputStream, true)
                 mainHandler.post { onMatchFound(true, "bt_room") }
-                listenLines(BufferedReader(InputStreamReader(sock.inputStream)))
+                listenLines(BufferedReader(InputStreamReader(sock.inputStream())))
             } catch (e: Exception) {
                 if (running) mainHandler.post { onStatusChanged("خطای بلوتوث: ${e.message}") }
             }
@@ -202,18 +249,19 @@ class DirectPeerTransport(
     }
 
     @SuppressLint("MissingPermission")
-    fun joinBluetooth(device: BluetoothDevice) {
+    fun joinBluetooth(adapter: BluetoothAdapter?, device: BluetoothDevice) {
         thread(isDaemon = true) {
             try {
-                mainHandler.post { onStatusChanged("در حال اتصال بلوتوث به ${device.name ?: "دوست"}...") }
-                val sock = device.createRfcommSocketToServiceRecord(BT_SERVICE_UUID)
+                adapter?.cancelDiscovery()
+                mainHandler.post { onStatusChanged("در حال اتصال به ${device.name ?: device.address}...") }
+                val sock = device.createInsecureRfcommSocketToServiceRecord(BT_SERVICE_UUID)
                 sock.connect()
                 btSocket = sock
                 writer = PrintWriter(sock.outputStream, true)
                 mainHandler.post { onMatchFound(true, "bt_room") }
-                listenLines(BufferedReader(InputStreamReader(sock.inputStream)))
+                listenLines(BufferedReader(InputStreamReader(sock.inputStream())))
             } catch (e: Exception) {
-                if (running) mainHandler.post { onStatusChanged("اتصال بلوتوث ناموفق: ${e.message}") }
+                if (running) mainHandler.post { onStatusChanged("اتصال ناموفق: مطمئن شوید دوستتان ابتدا اتاق بلوتوث ساخته است") }
             }
         }
     }
@@ -261,6 +309,7 @@ class DirectPeerTransport(
         try { writer?.close() } catch (_: Exception) {}
         try { tcpSocket?.close() } catch (_: Exception) {}
         try { tcpServer?.close() } catch (_: Exception) {}
+        try { udpSocket?.close() } catch (_: Exception) {}
         try { btSocket?.close() } catch (_: Exception) {}
         try { btServer?.close() } catch (_: Exception) {}
     }

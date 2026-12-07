@@ -5,7 +5,10 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaPlayer
@@ -20,6 +23,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -34,13 +38,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tgcstudio.hojrehturbo.game.BazaarTitle
 import com.tgcstudio.hojrehturbo.game.PlayerProfileData
 import com.tgcstudio.hojrehturbo.game.ProgressionSystem
-import com.tgcstudio.hojrehturbo.network.DirectPeerTransport
 import kotlinx.coroutines.delay
 
 fun sliceSpriteSheet(
@@ -76,7 +80,7 @@ fun MainMenuScreen(
     onHostLocalWifi: () -> Unit,
     onJoinLocalWifi: (String) -> Unit,
     onHostBluetooth: (BluetoothAdapter?) -> Unit,
-    onJoinBluetooth: (BluetoothDevice) -> Unit,
+    onJoinBluetooth: (BluetoothAdapter?, BluetoothDevice) -> Unit,
     onCancelSearch: () -> Unit
 ) {
     val level = ProgressionSystem.calculateLevel(profile.totalCredits)
@@ -85,15 +89,15 @@ fun MainMenuScreen(
     val levelTarget = ProgressionSystem.creditsRequiredForNextLevel(level)
     val progressFraction = (levelProgress.toFloat() / levelTarget).coerceIn(0f, 1f)
 
-    // 0 = Online 1v1v1, 1 = Local Wi-Fi, 2 = Bluetooth Friend
     var selectedMode by remember { mutableStateOf(0) }
     var showServerDialog by remember { mutableStateOf(false) }
     var showLocalWifiDialog by remember { mutableStateOf(false) }
     var showBluetoothDialog by remember { mutableStateOf(false) }
 
     var tempHostInput by remember(serverHost) { mutableStateOf(serverHost) }
-    var friendWifiIp by remember { mutableStateOf("192.168.1.") }
-    var pairedDevices by remember { mutableStateOf<List<BluetoothDevice>>(emptyList()) }
+    var roomPinInput by remember { mutableStateOf("") }
+    var discoveredDevices by remember { mutableStateOf<List<BluetoothDevice>>(emptyList()) }
+    var isScanningBt by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val bluetoothAdapter = remember {
@@ -101,14 +105,63 @@ fun MainMenuScreen(
         bm?.adapter
     }
 
+    // Built-in Bluetooth nearby device discovery receiver (no manual pairing required)
+    DisposableEffect(showBluetoothDialog) {
+        if (!showBluetoothDialog || bluetoothAdapter == null) {
+            onDispose {}
+        } else {
+            val initial = try {
+                bluetoothAdapter.bondedDevices?.toList() ?: emptyList()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            discoveredDevices = initial
+            isScanningBt = true
+
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    when (intent?.action) {
+                        BluetoothDevice.ACTION_FOUND -> {
+                            val dev: BluetoothDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                            } else {
+                                @Suppress("DEPRECATION")
+                                intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                            }
+                            if (dev != null && discoveredDevices.none { it.address == dev.address }) {
+                                discoveredDevices = discoveredDevices + dev
+                            }
+                        }
+                        BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
+                            isScanningBt = false
+                        }
+                    }
+                }
+            }
+
+            val filter = IntentFilter().apply {
+                addAction(BluetoothDevice.ACTION_FOUND)
+                addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
+            }
+            context.registerReceiver(receiver, filter)
+            try {
+                if (bluetoothAdapter.isDiscovering) bluetoothAdapter.cancelDiscovery()
+                bluetoothAdapter.startDiscovery()
+            } catch (_: Exception) {
+                isScanningBt = false
+            }
+
+            onDispose {
+                try { bluetoothAdapter.cancelDiscovery() } catch (_: Exception) {}
+                try { context.unregisterReceiver(receiver) } catch (_: Exception) {}
+                isScanningBt = false
+            }
+        }
+    }
+
     val btPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        pairedDevices = try {
-            bluetoothAdapter?.bondedDevices?.toList() ?: emptyList()
-        } catch (_: Exception) {
-            emptyList()
-        }
         showBluetoothDialog = true
     }
 
@@ -131,34 +184,36 @@ fun MainMenuScreen(
         }
     }
 
-    // Prefer crisp high-res shagerd_walk_hq (6x4 = 24 frames), falling back to legacy sheet if not generated yet
+    // Full-duration sprite sheets: Walk (8x6 = 48 frames), Dance 1 & Dance 2 (6x6 = 36 frames)
     val walkFrames = remember {
-        val hq = sliceSpriteSheet(context, "shagerd_walk_hq", cols = 6, rows = 4, totalFrames = 24)
+        val hq = sliceSpriteSheet(context, "shagerd_walk_hq", cols = 8, rows = 6, totalFrames = 48)
         if (hq.isNotEmpty()) hq else sliceSpriteSheet(context, "shagerd_lvl1_walk", cols = 10, rows = 7, totalFrames = 62)
     }
-    val dance1Frames = remember { sliceSpriteSheet(context, "shagerd_dance_1", cols = 6, rows = 4, totalFrames = 24) }
-    val dance2Frames = remember { sliceSpriteSheet(context, "shagerd_dance_2", cols = 6, rows = 4, totalFrames = 24) }
+    val dance1Frames = remember { sliceSpriteSheet(context, "shagerd_dance_1", cols = 6, rows = 6, totalFrames = 36) }
+    val dance2Frames = remember { sliceSpriteSheet(context, "shagerd_dance_2", cols = 6, rows = 6, totalFrames = 36) }
 
     var shagerdMode by remember { mutableStateOf(0) }
     var isWalkingIn by remember { mutableStateOf(walkFrames.isNotEmpty()) }
     var currentFrameIdx by remember { mutableStateOf(0) }
-    val walkOffsetX = remember { Animatable(if (walkFrames.isNotEmpty()) -165f else 0f) }
+    val walkOffsetX = remember { Animatable(if (walkFrames.isNotEmpty()) -175f else 0f) }
 
+    // Walk-in sequence synchronized 1:1 across all 48 frames so feet never slide
     LaunchedEffect(walkFrames) {
         if (walkFrames.isNotEmpty() && shagerdMode == 0) {
-            val steps = walkFrames.size * 2
-            for (i in 0 until steps) {
+            val totalSteps = walkFrames.size
+            for (i in 0 until totalSteps) {
                 if (shagerdMode != 0) break
-                currentFrameIdx = i % walkFrames.size
-                val progress = (i + 1f) / steps
-                walkOffsetX.snapTo(-165f * (1f - progress))
-                delay(36L)
+                currentFrameIdx = i
+                val progress = (i + 1f) / totalSteps
+                walkOffsetX.snapTo(-175f * (1f - progress))
+                delay(45L)
             }
             walkOffsetX.snapTo(0f)
             isWalkingIn = false
         }
     }
 
+    // Full 36-frame Easter-Egg Dance loop
     LaunchedEffect(shagerdMode) {
         if (shagerdMode == 1 || shagerdMode == 2) {
             isWalkingIn = false
@@ -169,7 +224,7 @@ fun MainMenuScreen(
                 while (shagerdMode == 1 || shagerdMode == 2) {
                     currentFrameIdx = f % activeFrames.size
                     f++
-                    delay(75L)
+                    delay(65L)
                 }
             }
         }
@@ -220,7 +275,6 @@ fun MainMenuScreen(
                         TransparentHudIcon("ic_shop", "فروشگاه", size = 62.dp)
                     }
 
-                    // Mode Selector Pills (Online / Local Wi-Fi / Bluetooth)
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(
                             modifier = Modifier
@@ -257,7 +311,6 @@ fun MainMenuScreen(
                 }
             }
 
-            // Center Play Banner
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
@@ -279,7 +332,7 @@ fun MainMenuScreen(
                         )
                         if (searchStatus.isNotEmpty()) {
                             Spacer(Modifier.height(6.dp))
-                            Text(text = searchStatus, color = Color(0xFF80CBC4), fontSize = 12.sp)
+                            Text(text = searchStatus, color = Color(0xFF80CBC4), fontSize = 13.sp)
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
@@ -299,20 +352,22 @@ fun MainMenuScreen(
                             .clickable {
                                 when (selectedMode) {
                                     0 -> onPlayOnline()
-                                    1 -> showLocalWifiDialog = true
+                                    1 -> {
+                                        roomPinInput = ""
+                                        showLocalWifiDialog = true
+                                    }
                                     2 -> {
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                            btPermissionLauncher.launch(
-                                                arrayOf(
-                                                    Manifest.permission.BLUETOOTH_CONNECT,
-                                                    Manifest.permission.BLUETOOTH_SCAN,
-                                                    Manifest.permission.BLUETOOTH_ADVERTISE
-                                                )
+                                        val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                            arrayOf(
+                                                Manifest.permission.BLUETOOTH_CONNECT,
+                                                Manifest.permission.BLUETOOTH_SCAN,
+                                                Manifest.permission.BLUETOOTH_ADVERTISE,
+                                                Manifest.permission.ACCESS_FINE_LOCATION
                                             )
                                         } else {
-                                            pairedDevices = bluetoothAdapter?.bondedDevices?.toList() ?: emptyList()
-                                            showBluetoothDialog = true
+                                            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
                                         }
+                                        btPermissionLauncher.launch(perms)
                                     }
                                 }
                             },
@@ -321,7 +376,6 @@ fun MainMenuScreen(
                 }
             }
 
-            // Lower Section: Shagerd + Daily Bonus & Boosters + Copper Credit Bar
             Column(modifier = Modifier.fillMaxWidth()) {
                 Box(
                     modifier = Modifier
@@ -519,16 +573,14 @@ fun MainMenuScreen(
             )
         }
 
-        // Local Wi-Fi Direct Host/Join Dialog
+        // Local Wi-Fi 4-Digit PIN Dialog (Zero IP Address Required!)
         if (showLocalWifiDialog) {
-            val myWifiIp = remember { DirectPeerTransport.getLocalWifiIp(context) }
             AlertDialog(
                 onDismissRequest = { showLocalWifiDialog = false },
                 containerColor = Color(0xFF183F42),
-                title = { Text("بازی محلی روی وای‌فای (بدون اینترنت)", color = Color(0xFFFFE0B2)) },
+                title = { Text("بازی محلی با کد ۴ رقمی (وای‌فای)", color = Color(0xFFFFE0B2)) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("IP این گوشی: $myWifiIp", color = Color(0xFF80CBC4), fontWeight = FontWeight.Bold)
                         Button(
                             onClick = {
                                 showLocalWifiDialog = false
@@ -536,14 +588,15 @@ fun MainMenuScreen(
                             },
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD99B52))
-                        ) { Text("ساخت اتاق میزبان (Host)", color = Color(0xFF1B1B1B), fontWeight = FontWeight.Bold) }
+                        ) { Text("ساخت اتاق و دریافت کد ۴ رقمی", color = Color(0xFF1B1B1B), fontWeight = FontWeight.Bold) }
 
                         HorizontalDivider(color = Color(0x44FFFFFF))
                         OutlinedTextField(
-                            value = friendWifiIp,
-                            onValueChange = { friendWifiIp = it },
+                            value = roomPinInput,
+                            onValueChange = { if (it.length <= 4) roomPinInput = it.filter { ch -> ch.isDigit() } },
                             singleLine = true,
-                            label = { Text("IP گوشی دوست (برای پیوستن)", color = Color.White) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            label = { Text("کد ۴ رقمی اتاق دوست", color = Color.White) },
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = Color.White,
                                 unfocusedTextColor = Color.White,
@@ -553,12 +606,15 @@ fun MainMenuScreen(
                         )
                         Button(
                             onClick = {
-                                showLocalWifiDialog = false
-                                onJoinLocalWifi(friendWifiIp)
+                                if (roomPinInput.length == 4) {
+                                    showLocalWifiDialog = false
+                                    onJoinLocalWifi(roomPinInput)
+                                }
                             },
+                            enabled = roomPinInput.length == 4,
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF26A69A))
-                        ) { Text("ورود به اتاق دوست (Join)", color = Color.White, fontWeight = FontWeight.Bold) }
+                        ) { Text("ورود با کد اتاق", color = Color.White, fontWeight = FontWeight.Bold) }
                     }
                 },
                 confirmButton = {},
@@ -568,12 +624,12 @@ fun MainMenuScreen(
             )
         }
 
-        // Bluetooth Friend Host/Join Dialog
+        // Built-In Nearby Bluetooth Scanner Dialog (No Manual Pairing Needed!)
         if (showBluetoothDialog) {
             AlertDialog(
                 onDismissRequest = { showBluetoothDialog = false },
                 containerColor = Color(0xFF183F42),
-                title = { Text("بازی بلوتوثی با دوست", color = Color(0xFFFFE0B2)) },
+                title = { Text("بازی بلوتوثی با دوست (اسکن خودکار)", color = Color(0xFFFFE0B2)) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
@@ -585,19 +641,49 @@ fun MainMenuScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD99B52))
                         ) { Text("ساخت اتاق بلوتوث (میزبان)", color = Color(0xFF1B1B1B), fontWeight = FontWeight.Bold) }
 
-                        Text("یا انتخاب گوشی دوست از دستگاه‌های جفت‌شده:", color = Color(0xFFE0F2F1), fontSize = 12.sp)
-                        if (pairedDevices.isEmpty()) {
-                            Text("ابتدا دو گوشی را در تنظیمات بلوتوث اندروید جفت (Pair) کنید.", color = Color(0xFFFF8A80), fontSize = 12.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isScanningBt) "در حال اسکن گوشی‌های اطراف..." else "دستگاه‌های یافت‌شده:",
+                                color = Color(0xFF80CBC4),
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                text = "اسکن مجدد ↻",
+                                color = Color(0xFFFFE0B2),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable {
+                                    try {
+                                        bluetoothAdapter?.cancelDiscovery()
+                                        bluetoothAdapter?.startDiscovery()
+                                        isScanningBt = true
+                                    } catch (_: Exception) {}
+                                }
+                            )
+                        }
+
+                        if (discoveredDevices.isEmpty()) {
+                            Text("در حال جستجوی گوشی‌های نزدیک...", color = Color(0xFFE0F2F1), fontSize = 12.sp)
                         } else {
-                            pairedDevices.take(5).forEach { dev ->
+                            discoveredDevices.take(6).forEach { dev ->
                                 Button(
                                     onClick = {
                                         showBluetoothDialog = false
-                                        onJoinBluetooth(dev)
+                                        onJoinBluetooth(bluetoothAdapter, dev)
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF26A69A))
-                                ) { Text("اتصال به ${dev.name ?: dev.address}", color = Color.White) }
+                                ) {
+                                    Text(
+                                        text = "اتصال به ${dev.name ?: dev.address}",
+                                        color = Color.White,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
