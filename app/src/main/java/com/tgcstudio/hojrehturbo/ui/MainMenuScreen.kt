@@ -41,6 +41,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -543,7 +545,7 @@ fun MainMenuScreen(
                                 maxLines = 1
                             )
                             Text(
-                                text = "سطح $level",
+                                text = "سطح ${level.toPersianDigits()}",
                                 color = Color(0xFFFFE0B2),
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp
@@ -578,7 +580,7 @@ fun MainMenuScreen(
                                 }
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = "$levelProgress / $levelTarget اعتبار تا سطح ${level + 1}",
+                                    text = "${levelProgress.toPersianDigits()} / ${levelTarget.toPersianDigits()} اعتبار تا سطح ${(level + 1).toPersianDigits()}",
                                     color = Color(0xFFE6C8A0),
                                     fontSize = 10.sp
                                 )
@@ -593,7 +595,7 @@ fun MainMenuScreen(
                                 AssetImage("ic_coin_pouch", modifier = Modifier.size(26.dp), fallbackLabel = "🪙")
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = "${economy.coins}",
+                                    text = economy.coins.toPersianDigits(),
                                     color = Color(0xFFFFD54F),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp
@@ -615,7 +617,7 @@ fun MainMenuScreen(
                     onDismiss = { activeModal = null }
                 ) {
                     Text(
-                        text = "باقی‌مانده امروز: $remaining از ۱۰",
+                        text = "باقی‌مانده امروز: ${remaining.toPersianDigits()} از ۱۰",
                         color = Color(0xFFFFE082),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
@@ -701,7 +703,7 @@ fun MainMenuScreen(
 
                 BazaarModalDialog(
                     title = "✨ صندوقچه عیدی روزانه ✨",
-                    subtitle = "زنجیره حضور: روز ${economy.streakDay} از ۷ — هر روز ۵ سکه بیشتر!",
+                    subtitle = "زنجیره حضور: روز ${economy.streakDay.toPersianDigits()} از ۷ — هر روز ۵ سکه بیشتر!",
                     onDismiss = { activeModal = null }
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -741,7 +743,7 @@ fun MainMenuScreen(
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
                                         Text(
-                                            text = if (isCurrent) "امروز" else "روز $day",
+                                            text = if (isCurrent) "امروز" else "روز ${day.toPersianDigits()}",
                                             color = if (isCurrent) Color(0xFFFFE082) else Color(0xFFB2DFDB),
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold
@@ -754,7 +756,7 @@ fun MainMenuScreen(
                                         )
                                         Spacer(Modifier.height(4.dp))
                                         Text(
-                                            text = if (isClaimed) "گرفتی!" else "+$reward سکه",
+                                            text = if (isClaimed) "گرفتی!" else "+${reward.toPersianDigits()} سکه",
                                             color = if (isClaimed) Color(0xFF80CBC4) else Color(0xFF69F0AE),
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.ExtraBold
@@ -817,7 +819,7 @@ fun MainMenuScreen(
                     Spacer(Modifier.height(14.dp))
                     val todayReward = economy.streakDay * 5
                     BazaarActionButton(
-                        text = if (economy.dailyBonusClaimedToday) "عیدی امروز دریافت شد ✓" else "باز کردن صندوقچه (+$todayReward سکه)",
+                        text = if (economy.dailyBonusClaimedToday) "عیدی امروز دریافت شد ✓" else "باز کردن صندوقچه (+${todayReward.toPersianDigits()} سکه)",
                         isPrimary = true,
                         enabled = !economy.dailyBonusClaimedToday,
                         onClick = { onClaimDailyBonus() }
@@ -828,7 +830,7 @@ fun MainMenuScreen(
             "boosters" -> {
                 BazaarModalDialog(
                     title = "تقویت‌کننده‌های حجره (Boosters)",
-                    subtitle = "سقف ارتقا بر اساس مقام فعلی ($bazaarTitle): سطح $maxAllowedBoosterLevel از ۱۰",
+                    subtitle = "سقف ارتقا بر اساس مقام فعلی ($bazaarTitle): سطح ${maxAllowedBoosterLevel.toPersianDigits()} از ۱۰",
                     onDismiss = { activeModal = null }
                 ) {
                     Column(
@@ -843,8 +845,8 @@ fun MainMenuScreen(
                             val levelLocked = level < b.minPlayerLevel
                             val titleLocked = curLvl >= maxAllowedBoosterLevel && curLvl < 10
                             val cost = b.upgradeCostFromLevel(curLvl)
-                            val curDur = if (curLvl > 0) "${b.durationForLevel(curLvl)} ثانیه" else "قفل"
-                            val nextDur = if (curLvl < 10) "${b.durationForLevel(curLvl + 1)} ثانیه" else "حداکثر"
+                            val curDur = if (curLvl > 0) "${b.durationForLevel(curLvl).toPersianSec()} ثانیه" else "قفل"
+                            val nextDur = if (curLvl < 10) "${b.durationForLevel(curLvl + 1).toPersianSec()} ثانیه" else "حداکثر"
 
                             Row(
                                 modifier = Modifier
@@ -863,7 +865,7 @@ fun MainMenuScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "${b.titleFa} (سطح $curLvl/۱۰)",
+                                        text = "${b.titleFa} (سطح ${curLvl.toPersianDigits()}/۱۰)",
                                         color = Color(0xFFFFE082),
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.sp
@@ -887,11 +889,11 @@ fun MainMenuScreen(
                                 ) {
                                     Text(
                                         text = when {
-                                            levelLocked -> "سطح ${b.minPlayerLevel}+"
+                                            levelLocked -> "سطح ${b.minPlayerLevel.toPersianDigits()}+"
                                             curLvl >= 10 -> "تکمیل"
                                             titleLocked -> "ارتقای مقام"
-                                            curLvl == 0 -> "باز کردن\n$cost سکه"
-                                            else -> "ارتقا\n$cost سکه"
+                                            curLvl == 0 -> "باز کردن\n${cost.toPersianDigits()} سکه"
+                                            else -> "ارتقا\n${cost.toPersianDigits()} سکه"
                                         },
                                         color = if (canBuy) Color(0xFF1B1B1B) else Color.White,
                                         fontWeight = FontWeight.Bold,
@@ -908,7 +910,7 @@ fun MainMenuScreen(
             "shop" -> {
                 BazaarModalDialog(
                     title = "🏛️ سرای سکه و صرافی بازار 🏛️",
-                    subtitle = "کیسه فعلی شما: ${economy.coins} سکه طلا",
+                    subtitle = "کیسه فعلی شما: ${economy.coins.toPersianDigits()} سکه طلا",
                     onDismiss = { activeModal = null }
                 ) {
                     AssetImage(
@@ -986,7 +988,7 @@ fun MainMenuScreen(
                                         Spacer(Modifier.height(4.dp))
 
                                         Text(
-                                            text = "${bundle.coins} سکه",
+                                            text = "${bundle.coins.toPersianDigits()} سکه",
                                             color = Color(0xFFFFEA00),
                                             fontWeight = FontWeight.ExtraBold,
                                             fontSize = 16.sp
@@ -1109,7 +1111,7 @@ fun MainMenuScreen(
                                     .padding(4.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                AssetImage(name = icon, modifier = Modifier.fillMaxSize(), fallbackLabel = "👤${idx + 1}")
+                                AssetImage(name = icon, modifier = Modifier.fillMaxSize(), fallbackLabel = "👤${(idx + 1).toPersianDigits()}")
                             }
                         }
                     }
@@ -1349,6 +1351,7 @@ private fun BazaarModalDialog(
     )
 
     Dialog(onDismissRequest = onDismiss) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1386,6 +1389,7 @@ private fun BazaarModalDialog(
                     .clickable { onDismiss() }
                     .padding(horizontal = 16.dp, vertical = 6.dp)
             )
+        }
         }
     }
 }

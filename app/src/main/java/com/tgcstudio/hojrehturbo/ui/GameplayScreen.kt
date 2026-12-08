@@ -257,7 +257,7 @@ fun GameplayScreen(
                             gatheredBasket[gf.type] = (gatheredBasket[gf.type] ?: 0) + mult
                             scorePopups = scorePopups + ScorePopup(
                                 nextId++,
-                                "+${gf.type.tier.points * mult}",
+                                "+${(gf.type.tier.points * mult).toPersianDigits()}",
                                 Color(0xFF69F0AE),
                                 gf.xFraction,
                                 gf.yFraction
@@ -360,7 +360,7 @@ fun GameplayScreen(
                 activeBoosterId = activeBoosterRemainingMs.keys.firstOrNull()?.id ?: "",
                 modifier = Modifier.weight(1.2f),
                 accent = Color(0xFFFFD54F),
-                extraInfo = "$sessionCreditValue/$sessionCreditCap"
+                extraInfo = "${sessionCreditValue.toPersianDigits()}/${sessionCreditCap.toPersianDigits()}"
             )
             if (!isTwoPlayerTest) {
                 PlayerHudCard(
@@ -458,7 +458,7 @@ fun GameplayScreen(
                         AssetImage(name = b.iconName, modifier = Modifier.size(32.dp), fallbackLabel = b.fallbackEmoji)
                         if (remMs > 0L) {
                             Text(
-                                text = "${(remMs / 1000) + 1}s",
+                                text = "${((remMs / 1000) + 1).toPersianDigits()} ث",
                                 color = Color.White,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
@@ -515,7 +515,7 @@ fun GameplayScreen(
                                 gatheredBasket[fruit.type] = (gatheredBasket[fruit.type] ?: 0) + mult
                                 scorePopups = scorePopups + ScorePopup(
                                     id = nextId++,
-                                    label = "+$earnedPts",
+                                    label = "+${earnedPts.toPersianDigits()}",
                                     color = if (valueActive) Color(0xFF69F0AE) else Color(0xFFFFEA00),
                                     xFraction = fruit.xFraction,
                                     yFraction = fruit.yFraction
@@ -701,7 +701,7 @@ fun GameplayScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "#${idx + 1}",
+                                text = "#${(idx + 1).toPersianDigits()}",
                                 color = if (idx == 0) Color(0xFFFFD54F) else Color.White,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 15.sp
@@ -718,7 +718,7 @@ fun GameplayScreen(
                                 )
                             }
                             Text(
-                                text = "${entry.score} امتیاز",
+                                text = "${entry.score.toPersianDigits()} امتیاز",
                                 color = Color(0xFFFFE082),
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp
@@ -728,18 +728,18 @@ fun GameplayScreen(
 
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = if (newLevel > oldLevel) "ارتقای سطح! سطح $oldLevel ← سطح $newLevel ($newTitle)"
-                        else "مقام فعلی: $newTitle (سطح $newLevel)",
+                        text = if (newLevel > oldLevel) "ارتقای سطح! سطح ${oldLevel.toPersianDigits()} ← سطح ${newLevel.toPersianDigits()} ($newTitle)"
+                        else "مقام فعلی: $newTitle (سطح ${newLevel.toPersianDigits()})",
                         color = Color(0xFFFFD54F),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
                     if (earnedMatchCoins > 0) {
-                        Text("چک‌های جمع‌شده: +$earnedMatchCoins سکه", color = Color(0xFF69F0AE), fontSize = 13.sp)
+                        Text("چک‌های جمع‌شده: +${earnedMatchCoins.toPersianDigits()} سکه", color = Color(0xFF69F0AE), fontSize = 13.sp)
                     }
                     Spacer(Modifier.height(14.dp))
                     Button(onClick = { onSellFruitsAndExit(sessionCreditValue, earnedMatchCoins, me.score) }) {
-                        Text("فروش میوه‌ها (+$sessionCreditValue اعتبار)")
+                        Text("فروش میوه‌ها (+${sessionCreditValue.toPersianDigits()} اعتبار)")
                     }
                 }
             }
@@ -791,7 +791,7 @@ fun PlayerHudCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(player.name, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text(
-                    text = if (extraInfo.isNotEmpty()) "${player.score} • $extraInfo" else "${player.score}",
+                    text = if (extraInfo.isNotEmpty()) "${player.score.toPersianDigits()} • $extraInfo" else player.score.toPersianDigits(),
                     color = Color.White,
                     fontSize = 10.sp,
                     maxLines = 1

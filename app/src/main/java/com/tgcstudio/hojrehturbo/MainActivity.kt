@@ -4,7 +4,13 @@ import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.LayoutDirection
 import com.tgcstudio.hojrehturbo.game.*
 import com.tgcstudio.hojrehturbo.network.DirectPeerTransport
 import com.tgcstudio.hojrehturbo.network.HaioClient
@@ -24,7 +30,32 @@ class MainActivity : ComponentActivity() {
         val economyStore = EconomyStore(this)
         val netPrefs = getSharedPreferences("hojreh_net_prefs", Context.MODE_PRIVATE)
 
+        val customFontId = listOf("bazaar_font", "vazirmatn_regular", "game_font")
+            .map { resources.getIdentifier(it, "font", packageName) }
+            .firstOrNull { it != 0 } ?: 0
+        val appFontFamily = if (customFontId != 0) FontFamily(Font(customFontId)) else FontFamily.Default
+        val defaultTypo = Typography()
+        val appTypography = Typography(
+            displayLarge = defaultTypo.displayLarge.copy(fontFamily = appFontFamily),
+            displayMedium = defaultTypo.displayMedium.copy(fontFamily = appFontFamily),
+            displaySmall = defaultTypo.displaySmall.copy(fontFamily = appFontFamily),
+            headlineLarge = defaultTypo.headlineLarge.copy(fontFamily = appFontFamily),
+            headlineMedium = defaultTypo.headlineMedium.copy(fontFamily = appFontFamily),
+            headlineSmall = defaultTypo.headlineSmall.copy(fontFamily = appFontFamily),
+            titleLarge = defaultTypo.titleLarge.copy(fontFamily = appFontFamily),
+            titleMedium = defaultTypo.titleMedium.copy(fontFamily = appFontFamily),
+            titleSmall = defaultTypo.titleSmall.copy(fontFamily = appFontFamily),
+            bodyLarge = defaultTypo.bodyLarge.copy(fontFamily = appFontFamily),
+            bodyMedium = defaultTypo.bodyMedium.copy(fontFamily = appFontFamily),
+            bodySmall = defaultTypo.bodySmall.copy(fontFamily = appFontFamily),
+            labelLarge = defaultTypo.labelLarge.copy(fontFamily = appFontFamily),
+            labelMedium = defaultTypo.labelMedium.copy(fontFamily = appFontFamily),
+            labelSmall = defaultTypo.labelSmall.copy(fontFamily = appFontFamily)
+        )
+
         setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            MaterialTheme(typography = appTypography) {
             var showSplash by remember { mutableStateOf(true) }
             var isLoggedIn by remember { mutableStateOf(profileStore.isLoggedIn()) }
             var profile by remember { mutableStateOf(profileStore.loadProfile()) }
@@ -288,6 +319,8 @@ class MainActivity : ComponentActivity() {
                         inGame = false
                     }
                 )
+            }
+            }
             }
         }
     }
