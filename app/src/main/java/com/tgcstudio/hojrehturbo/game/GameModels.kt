@@ -2,9 +2,9 @@ package com.tgcstudio.hojrehturbo.game
 
 enum class FruitTier(val maxDropsPerSession: Int, val points: Int, val creditValue: Int) {
     // 3 Heavy * 10 = 30 max | 5 Medium * 5 = 25 max | 6 Small * 2 = 12 max -> Session hard-capped at 50 Credits
-    HEAVY(maxDropsPerSession = 1, points = 5, creditValue = 10),
-    MEDIUM(maxDropsPerSession = 2, points = 3, creditValue = 5),
-    SMALL(maxDropsPerSession = 4, points = 1, creditValue = 2)
+    HEAVY(maxDropsPerSession = 2, points = 5, creditValue = 10),
+    MEDIUM(maxDropsPerSession = 4, points = 3, creditValue = 5),
+    SMALL(maxDropsPerSession = 8, points = 1, creditValue = 2)
 }
 
 enum class FruitType(val baseName: String, val tier: FruitTier) {
@@ -57,13 +57,13 @@ enum class BazaarTitle(
 }
 
 object ProgressionSystem {
-    private const val CREDITS_TO_REACH_100 = 99 * 250
+    private const val CREDITS_TO_REACH_100 = 99 * 500
     private const val MAX_CREDITS = CREDITS_TO_REACH_100 + (140 * 500)
 
     fun calculateLevel(totalCredits: Int): Int {
         val credits = totalCredits.coerceIn(0, MAX_CREDITS)
         return if (credits < CREDITS_TO_REACH_100) {
-            1 + (credits / 250)
+            1 + (credits / 500)
         } else {
             100 + ((credits - CREDITS_TO_REACH_100) / 500)
         }.coerceIn(1, 240)
@@ -73,13 +73,13 @@ object ProgressionSystem {
         val level = calculateLevel(totalCredits)
         if (level >= 240) return 500
         return if (level < 100) {
-            totalCredits - ((level - 1) * 250)
+            totalCredits - ((level - 1) * 500)
         } else {
             totalCredits - CREDITS_TO_REACH_100 - ((level - 100) * 500)
         }
     }
 
-    fun creditsRequiredForNextLevel(level: Int): Int = if (level < 100) 250 else 500
+    fun creditsRequiredForNextLevel(level: Int): Int = if (level < 100) 500 else 500
 }
 
 data class FallingFruit(
@@ -96,7 +96,7 @@ data class PlayerState(
     val isBot: Boolean,
     val score: Int = 0,
     val rottenCapacity: Int = 0,
-    val maxCapacity: Int = 100
+    val maxCapacity: Int = 200
 ) {
     val isEliminated: Boolean get() = rottenCapacity >= maxCapacity
 }

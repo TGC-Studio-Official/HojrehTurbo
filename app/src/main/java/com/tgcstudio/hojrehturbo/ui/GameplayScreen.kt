@@ -62,14 +62,23 @@ fun GameplayScreen(
     val cleanFrames = remember { sliceSpriteSheet(context, "shagerd_clean", cols = 6, rows = 4, totalFrames = 24) }
     val broomFrames = remember { sliceSpriteSheet(context, "shagerd_broom", cols = 6, rows = 4, totalFrames = 24) }
 
-    var me by remember { mutableStateOf(PlayerState("حجره شما", isBot = false)) }
+    // 2x Rotten Capacity (200) for 2x longer matches
+    val maxRottenCap = 200
+
+    var me by remember { mutableStateOf(PlayerState("حجره شما", isBot = false, maxCapacity = maxRottenCap)) }
     var leftEnemy by remember {
-        mutableStateOf(PlayerState(if (isBotMatch && !isTwoPlayerTest) "میرزا (ربات)" else "حریف ۱", isBot = isBotMatch && !isTwoPlayerTest))
+        mutableStateOf(
+            PlayerState(
+                if (isBotMatch && !isTwoPlayerTest) "میرزا (ربات)" else "حریف ۱",
+                isBot = isBotMatch && !isTwoPlayerTest,
+                maxCapacity = maxRottenCap
+            )
+        )
     }
     var rightEnemy by remember {
         mutableStateOf(
-            if (isTwoPlayerTest) PlayerState("خالی", isBot = true, rottenCapacity = 100)
-            else PlayerState(if (isBotMatch) "کریم (ربات)" else "حریف ۲", isBot = isBotMatch)
+            if (isTwoPlayerTest) PlayerState("خالی", isBot = true, rottenCapacity = maxRottenCap, maxCapacity = maxRottenCap)
+            else PlayerState(if (isBotMatch) "کریم (ربات)" else "حریف ۲", isBot = isBotMatch, maxCapacity = maxRottenCap)
         )
     }
 
@@ -83,15 +92,16 @@ fun GameplayScreen(
     var nextId by remember { mutableStateOf(1L) }
     var shagerdAnimTick by remember { mutableStateOf(0) }
 
-    // Pile Stage 2+ activates Shagerd's broom mode!
-    val isBrooming = me.rottenCapacity >= 40
+    // Stage 2+ on a 200-capacity floor triggers at 80 rotten buildup
+    val broomThreshold = 80
+    val isBrooming = me.rottenCapacity >= broomThreshold
 
     LaunchedEffect(incomingOpponentState) {
         incomingOpponentState?.let { (enemyIdx, score, rotten) ->
             if (isTwoPlayerTest || enemyIdx == 0) {
-                leftEnemy = leftEnemy.copy(score = score, rottenCapacity = rotten.coerceAtMost(100))
+                leftEnemy = leftEnemy.copy(score = score, rottenCapacity = rotten.coerceAtMost(maxRottenCap))
             } else {
-                rightEnemy = rightEnemy.copy(score = score, rottenCapacity = rotten.coerceAtMost(100))
+                rightEnemy = rightEnemy.copy(score = score, rottenCapacity = rotten.coerceAtMost(maxRottenCap))
             }
         }
     }
@@ -107,20 +117,23 @@ fun GameplayScreen(
                 targetX = 0.50f,
                 targetY = 0.84f
             )
-            me = me.copy(rottenCapacity = (me.rottenCapacity + 14).coerceAtMost(me.maxCapacity))
+            me = me.copy(rottenCapacity = (me.rottenCapacity + 14).coerceAtMost(maxRottenCap))
             transport?.sendScoreUpdate(me.score, me.rottenCapacity)
         }
     }
 
+    // 2x Session Credit Cap (100 credits per match)
+    val sessionCreditCap = 100
     val sessionCreditValue = gatheredBasket.entries.sumOf { (type, count) ->
         type.tier.creditValue * count
-    }.coerceAtMost(50)
+    }.coerceAtMost(sessionCreditCap)
 
     val winnerText = remember(me, leftEnemy, rightEnemy, sessionCreditValue) {
         when {
-            me.isEliminated -> "حجره شما پر از میوه گندیده شد!"
-            leftEnemy.isEliminated && rightEnemy.isEliminated -> "پیروزی! حجره شما پابرجا ماند!"
-            sessionCreditValue >= 50 -> "پایان دست! سبد پر شد (سقف ۵۰ اعتبار)"
+            me.isEliminated || me.rottenCapacity >= maxRottenCap -> "حجره شما پر از میوه گندیده شد!"
+            (leftEnemy.isEliminated || leftEnemy.rottenCapacity >= maxRottenCap) &&
+                (rightEnemy.isEliminated || rightEnemy.rottenCapacity >= maxRottenCap) -> "پیروزی! حجره شما پابرجا ماند!"
+            sessionCreditValue >= sessionCreditCap -> "پایان دست! سبد پر شد (سقف ۱۰۰ اعتبار)"
             else -> null
         }
     }
@@ -133,14 +146,15 @@ fun GameplayScreen(
             if (tick % 3 == 0) shagerdAnimTick++
             if (tick % 30 == 0) elapsedSeconds++
 
-            // When Shagerd teleports to the Stage 2+ rotten pile with his broom, he actively sweeps away rotten buildup
-            if (tick % 45 == 0 && me.rottenCapacity >= 40) {
+            // Active broom sweeping when rotten buildup reaches Stage 2+ (80/200)
+            if (tick % 45 == 0 && me.rottenCapacity >= broomThreshold) {
                 me = me.copy(rottenCapacity = (me.rottenCapacity - 6).coerceAtLeast(0))
                 transport?.sendScoreUpdate(me.score, me.rottenCapacity)
             }
 
-            val speedMultiplier = 1f + (elapsedSeconds / 8f) * 0.30f
-            val spawnInterval = (24 - (elapsedSeconds / 4)).coerceAtLeast(9)
+            // Ramp speed half as fast (every 16s instead of 8s) to match 2x gameplay length
+            val speedMultiplier = 1f + (elapsedSeconds / 16f) * 0.30f
+            val spawnInterval = (24 - (elapsedSeconds / 8)).coerceAtLeast(9)
 
             if (tick % spawnInterval == 0) {
                 val rotten = Random.nextFloat() < 0.65f
@@ -180,40 +194,40 @@ fun GameplayScreen(
             }
 
             if (addedRotten > 0) {
-                me = me.copy(rottenCapacity = (me.rottenCapacity + addedRotten).coerceAtMost(me.maxCapacity))
+                me = me.copy(rottenCapacity = (me.rottenCapacity + addedRotten).coerceAtMost(maxRottenCap))
                 transport?.sendScoreUpdate(me.score, me.rottenCapacity)
             }
 
             if (isBotMatch && !isTwoPlayerTest && tick % 24 == 0) {
-                if (!leftEnemy.isEliminated) {
+                if (!leftEnemy.isEliminated && leftEnemy.rottenCapacity < maxRottenCap) {
                     leftEnemy = leftEnemy.copy(
                         score = leftEnemy.score + Random.nextInt(3, 9),
-                        rottenCapacity = (leftEnemy.rottenCapacity + Random.nextInt(1, 6)).coerceAtMost(100)
+                        rottenCapacity = (leftEnemy.rottenCapacity + Random.nextInt(1, 6)).coerceAtMost(maxRottenCap)
                     )
                     if (Random.nextFloat() < 0.16f) {
                         val randomRotten = "fruit_${FruitType.entries.random().baseName}_rotten"
                         if (Random.nextBoolean()) {
                             projectiles = projectiles + ThrownProjectile(nextId++, randomRotten, 0.18f, 0.08f, 0.50f, 0.84f)
-                            me = me.copy(rottenCapacity = (me.rottenCapacity + 9).coerceAtMost(100))
+                            me = me.copy(rottenCapacity = (me.rottenCapacity + 9).coerceAtMost(maxRottenCap))
                         } else {
                             projectiles = projectiles + ThrownProjectile(nextId++, randomRotten, 0.18f, 0.08f, 0.82f, 0.08f)
-                            rightEnemy = rightEnemy.copy(rottenCapacity = (rightEnemy.rottenCapacity + 11).coerceAtMost(100))
+                            rightEnemy = rightEnemy.copy(rottenCapacity = (rightEnemy.rottenCapacity + 11).coerceAtMost(maxRottenCap))
                         }
                     }
                 }
-                if (!rightEnemy.isEliminated) {
+                if (!rightEnemy.isEliminated && rightEnemy.rottenCapacity < maxRottenCap) {
                     rightEnemy = rightEnemy.copy(
                         score = rightEnemy.score + Random.nextInt(3, 9),
-                        rottenCapacity = (rightEnemy.rottenCapacity + Random.nextInt(1, 6)).coerceAtMost(100)
+                        rottenCapacity = (rightEnemy.rottenCapacity + Random.nextInt(1, 6)).coerceAtMost(maxRottenCap)
                     )
                     if (Random.nextFloat() < 0.16f) {
                         val randomRotten = "fruit_${FruitType.entries.random().baseName}_rotten"
                         if (Random.nextBoolean()) {
                             projectiles = projectiles + ThrownProjectile(nextId++, randomRotten, 0.82f, 0.08f, 0.50f, 0.84f)
-                            me = me.copy(rottenCapacity = (me.rottenCapacity + 9).coerceAtMost(100))
+                            me = me.copy(rottenCapacity = (me.rottenCapacity + 9).coerceAtMost(maxRottenCap))
                         } else {
                             projectiles = projectiles + ThrownProjectile(nextId++, randomRotten, 0.82f, 0.08f, 0.18f, 0.08f)
-                            leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 11).coerceAtMost(100))
+                            leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 11).coerceAtMost(maxRottenCap))
                         }
                     }
                 }
@@ -231,15 +245,15 @@ fun GameplayScreen(
             modifier = Modifier.fillMaxWidth().padding(10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            PlayerHudCard(leftEnemy, Modifier.weight(1f), accent = Color(0xFFE57373))
-            PlayerHudCard(me, Modifier.weight(1.15f), accent = Color(0xFFFFD54F), extraInfo = "$sessionCreditValue/50 اعتبار")
+            PlayerHudCard(leftEnemy, maxRottenCap, Modifier.weight(1f), accent = Color(0xFFE57373))
+            PlayerHudCard(me, maxRottenCap, Modifier.weight(1.15f), accent = Color(0xFFFFD54F), extraInfo = "$sessionCreditValue/$sessionCreditCap اعتبار")
             if (!isTwoPlayerTest) {
-                PlayerHudCard(rightEnemy, Modifier.weight(1f), accent = Color(0xFF64B5F6))
+                PlayerHudCard(rightEnemy, maxRottenCap, Modifier.weight(1f), accent = Color(0xFF64B5F6))
             }
         }
 
-        // Rotten pile splat decal on floor (Stage 1..5)
-        val decalLevel = ((me.rottenCapacity / 20) + 1).coerceIn(1, 5)
+        // Rotten pile splat decal on floor (Stage 1..5 scaled across 200 capacity: 40 per stage)
+        val decalLevel = ((me.rottenCapacity / 40) + 1).coerceIn(1, 5)
         if (me.rottenCapacity > 0) {
             AssetImage(
                 name = "decal_splat_$decalLevel",
@@ -247,9 +261,6 @@ fun GameplayScreen(
             )
         }
 
-        // Shagerd Hojreh:
-        // - Stage 0-1 (rotten < 20): Back-facing wiping/cleaning loop inside the Hojreh doorway
-        // - Stage 2+ (rotten >= 20): Teleports onto the rotten pile on the floor and sweeps with his broom
         if (isBrooming) {
             val broomMod = Modifier
                 .align(Alignment.BottomCenter)
@@ -303,7 +314,7 @@ fun GameplayScreen(
                                 yFraction = fruit.yFraction
                             )
                         } else {
-                            me = me.copy(rottenCapacity = (me.rottenCapacity + 12).coerceAtMost(100))
+                            me = me.copy(rottenCapacity = (me.rottenCapacity + 12).coerceAtMost(maxRottenCap))
                         }
                         transport?.sendScoreUpdate(me.score, me.rottenCapacity)
                         fruits = fruits.filterNot { it.id == fruit.id }
@@ -311,7 +322,7 @@ fun GameplayScreen(
                     .pointerInput(fruit.id) {
                         detectHorizontalDragGestures { _, dragAmount ->
                             if (fruit.isRotten) {
-                                if (dragAmount < -15f && !leftEnemy.isEliminated) {
+                                if (dragAmount < -15f && !leftEnemy.isEliminated && leftEnemy.rottenCapacity < maxRottenCap) {
                                     projectiles = projectiles + ThrownProjectile(
                                         id = nextId++,
                                         assetName = assetName,
@@ -320,13 +331,13 @@ fun GameplayScreen(
                                         targetX = 0.18f,
                                         targetY = 0.06f
                                     )
-                                    leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 14).coerceAtMost(100))
+                                    leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 14).coerceAtMost(maxRottenCap))
                                     transport?.sendThrowRotten(0)
                                     fruits = fruits.filterNot { it.id == fruit.id }
                                 } else if (dragAmount > 15f) {
                                     val targetIdx = if (isTwoPlayerTest) 0 else 1
                                     val targetX = if (isTwoPlayerTest) 0.18f else 0.82f
-                                    if (isTwoPlayerTest && !leftEnemy.isEliminated) {
+                                    if (isTwoPlayerTest && !leftEnemy.isEliminated && leftEnemy.rottenCapacity < maxRottenCap) {
                                         projectiles = projectiles + ThrownProjectile(
                                             id = nextId++,
                                             assetName = assetName,
@@ -335,10 +346,10 @@ fun GameplayScreen(
                                             targetX = targetX,
                                             targetY = 0.06f
                                         )
-                                        leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 14).coerceAtMost(100))
+                                        leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 14).coerceAtMost(maxRottenCap))
                                         transport?.sendThrowRotten(targetIdx)
                                         fruits = fruits.filterNot { it.id == fruit.id }
-                                    } else if (!rightEnemy.isEliminated) {
+                                    } else if (!rightEnemy.isEliminated && rightEnemy.rottenCapacity < maxRottenCap) {
                                         projectiles = projectiles + ThrownProjectile(
                                             id = nextId++,
                                             assetName = assetName,
@@ -347,7 +358,7 @@ fun GameplayScreen(
                                             targetX = targetX,
                                             targetY = 0.06f
                                         )
-                                        rightEnemy = rightEnemy.copy(rottenCapacity = (rightEnemy.rottenCapacity + 14).coerceAtMost(100))
+                                        rightEnemy = rightEnemy.copy(rottenCapacity = (rightEnemy.rottenCapacity + 14).coerceAtMost(maxRottenCap))
                                         transport?.sendThrowRotten(targetIdx)
                                         fruits = fruits.filterNot { it.id == fruit.id }
                                     }
@@ -436,7 +447,7 @@ fun GameplayScreen(
                     Text(winnerText, color = Color(0xFFFFD54F), fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(10.dp))
                     Text("امتیاز دست: ${me.score}", color = Color.White, fontSize = 16.sp)
-                    Text("میوه‌های جمع‌شده: $totalFruitsCount (سقف: ۵۰ اعتبار)", color = Color(0xFFB2DFDB), fontSize = 14.sp)
+                    Text("میوه‌های جمع‌شده: $totalFruitsCount (سقف: ۱۰۰ اعتبار)", color = Color(0xFFB2DFDB), fontSize = 14.sp)
                     Spacer(Modifier.height(12.dp))
                     Text(
                         text = if (newLevel > oldLevel) "ارتقای سطح! سطح $oldLevel ← سطح $newLevel" else "سطح فعلی: $newLevel",
@@ -456,7 +467,13 @@ fun GameplayScreen(
 }
 
 @Composable
-fun PlayerHudCard(player: PlayerState, modifier: Modifier = Modifier, accent: Color, extraInfo: String = "") {
+fun PlayerHudCard(
+    player: PlayerState,
+    maxRottenCap: Int,
+    modifier: Modifier = Modifier,
+    accent: Color,
+    extraInfo: String = ""
+) {
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
@@ -472,7 +489,7 @@ fun PlayerHudCard(player: PlayerState, modifier: Modifier = Modifier, accent: Co
         )
         Spacer(Modifier.height(3.dp))
         LinearProgressIndicator(
-            progress = { player.rottenCapacity / 100f },
+            progress = { (player.rottenCapacity.toFloat() / maxRottenCap).coerceIn(0f, 1f) },
             modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
             color = Color(0xFFFF5252),
             trackColor = Color(0x44FFFFFF)
