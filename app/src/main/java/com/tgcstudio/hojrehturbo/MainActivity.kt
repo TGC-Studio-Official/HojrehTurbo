@@ -30,9 +30,10 @@ class MainActivity : ComponentActivity() {
         val economyStore = EconomyStore(this)
         val netPrefs = getSharedPreferences("hojreh_net_prefs", Context.MODE_PRIVATE)
 
-        val customFontId = listOf("bazaar_font", "vazirmatn_regular", "game_font")
+        val customFontId = listOf("npiesfahan", "bazaar_font", "vazirmatn_regular", "game_font")
             .map { resources.getIdentifier(it, "font", packageName) }
             .firstOrNull { it != 0 } ?: 0
+        com.tgcstudio.hojrehturbo.ui.useAsciiDigitsForCustomFont = (customFontId != 0)
         val appFontFamily = if (customFontId != 0) FontFamily(Font(customFontId)) else FontFamily.Default
         val defaultTypo = Typography()
         val appTypography = Typography(

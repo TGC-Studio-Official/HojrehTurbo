@@ -294,7 +294,7 @@ fun GameplayScreen(
             if (isBotMatch && !isTwoPlayerTest && tick % 24 == 0) {
                 if (!leftEliminated) {
                     leftEnemy = leftEnemy.copy(
-                        score = leftEnemy.score + Random.nextInt(3, 9),
+                        score = leftEnemy.score + if (tick % 48 == 0) Random.nextInt(1, 4) else 0,
                         rottenCapacity = (leftEnemy.rottenCapacity + Random.nextInt(2, 7)).coerceAtMost(maxRottenCap)
                     )
                     if (Random.nextFloat() < 0.16f) {
@@ -312,7 +312,7 @@ fun GameplayScreen(
                 }
                 if (!rightEliminated) {
                     rightEnemy = rightEnemy.copy(
-                        score = rightEnemy.score + Random.nextInt(3, 9),
+                        score = rightEnemy.score + if (tick % 48 == 0) Random.nextInt(1, 4) else 0,
                         rottenCapacity = (rightEnemy.rottenCapacity + Random.nextInt(2, 7)).coerceAtMost(maxRottenCap)
                     )
                     if (Random.nextFloat() < 0.16f) {
@@ -662,16 +662,17 @@ fun GameplayScreen(
                 val title: String,
                 val avatarAsset: String,
                 val score: Int,
+                val rottenPct: Int,
                 val survived: Boolean
             )
 
             val allParticipants = buildList {
-                add(PodiumEntry(me.name, playerTitle, myAvatarRes, me.score, !meEliminated))
-                add(PodiumEntry(leftEnemy.name, "حجره‌دار بازار", "ic_avatar_1", leftEnemy.score, !leftEliminated))
+                add(PodiumEntry(me.name, playerTitle, myAvatarRes, me.score, (me.rottenCapacity * 100) / maxRottenCap, !meEliminated))
+                add(PodiumEntry(leftEnemy.name, "حجره‌دار بازار", "ic_avatar_1", leftEnemy.score, (leftEnemy.rottenCapacity * 100) / maxRottenCap, !leftEliminated))
                 if (!isTwoPlayerTest) {
-                    add(PodiumEntry(rightEnemy.name, "تاجر بازار", "ic_avatar_2", rightEnemy.score, !rightEliminated))
+                    add(PodiumEntry(rightEnemy.name, "تاجر بازار", "ic_avatar_2", rightEnemy.score, (rightEnemy.rottenCapacity * 100) / maxRottenCap, !rightEliminated))
                 }
-            }.sortedWith(compareByDescending<PodiumEntry> { it.survived }.thenByDescending { it.score })
+            }.sortedWith(compareByDescending<PodiumEntry> { it.survived }.thenBy { it.rottenPct }.thenByDescending { it.score })
 
             Box(
                 modifier = Modifier.fillMaxSize().background(Color(0xE6000000)),
@@ -712,7 +713,8 @@ fun GameplayScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(entry.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 Text(
-                                    text = "${entry.title} • ${if (entry.survived) "بازمانده 🏆" else "حذف‌شده"}",
+                                    text = if (entry.survived) "برنده (حجره سالم • گندیدگی ${entry.rottenPct.toPersianDigits()}٪)"
+                                    else "حذف شد (حجره پر شد • ۱۰۰٪)",
                                     color = if (entry.survived) Color(0xFF69F0AE) else Color(0xFFFF8A80),
                                     fontSize = 11.sp
                                 )

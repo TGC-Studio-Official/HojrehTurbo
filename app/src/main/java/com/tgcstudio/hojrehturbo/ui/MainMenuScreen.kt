@@ -440,7 +440,7 @@ fun MainMenuScreen(
                 ) {
                     val shagerdModifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .offset(x = walkOffsetX.value.dp)
+                        .absoluteOffset(x = walkOffsetX.value.dp)
                         .size(195.dp)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },

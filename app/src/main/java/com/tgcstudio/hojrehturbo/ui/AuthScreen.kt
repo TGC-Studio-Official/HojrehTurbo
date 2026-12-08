@@ -82,7 +82,7 @@ fun AuthScreen(onAuthenticated: (PlayerProfileData) -> Unit) {
                     onValueChange = { password = it },
                     label = { Text("رمز عبور", color = Color.White) },
                     singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation = PasswordVisualTransformation('*'),
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = Color.White,
