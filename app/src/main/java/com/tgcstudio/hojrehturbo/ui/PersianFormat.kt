@@ -15,6 +15,8 @@ fun String.toPersianDigits(): String {
 
 fun Int.toPersianDigits(): String = toString().toPersianDigits()
 
+fun Long.toPersianDigits(): String = toString().toPersianDigits()
+
 fun Float.toPersianSec(): String {
     val clean = if (this % 1.0f == 0f) toInt().toString() else toString()
     return clean.toPersianDigits()
