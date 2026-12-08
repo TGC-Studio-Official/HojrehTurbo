@@ -5,8 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
-import com.tgcstudio.hojrehturbo.game.PlayerGender
-import com.tgcstudio.hojrehturbo.game.PlayerProfileStore
+import com.tgcstudio.hojrehturbo.game.*
 import com.tgcstudio.hojrehturbo.network.DirectPeerTransport
 import com.tgcstudio.hojrehturbo.network.HaioClient
 import com.tgcstudio.hojrehturbo.network.MatchTransport
@@ -22,12 +21,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val profileStore = PlayerProfileStore(this)
+        val economyStore = EconomyStore(this)
         val netPrefs = getSharedPreferences("hojreh_net_prefs", Context.MODE_PRIVATE)
 
         setContent {
             var showSplash by remember { mutableStateOf(true) }
             var isLoggedIn by remember { mutableStateOf(profileStore.isLoggedIn()) }
             var profile by remember { mutableStateOf(profileStore.loadProfile()) }
+            var economy by remember { mutableStateOf(economyStore.load(profile.username)) }
             val scope = rememberCoroutineScope()
 
             var serverHost by remember {
@@ -43,6 +44,7 @@ class MainActivity : ComponentActivity() {
             var activeTransport by remember { mutableStateOf<MatchTransport?>(null) }
 
             var incomingOpponentState by remember { mutableStateOf<Triple<Int, Int, Int>?>(null) }
+            var incomingOpponentBooster by remember { mutableStateOf("") }
             var incomingRottenTick by remember { mutableStateOf(0) }
 
             LaunchedEffect(isSearching, isOnlineSearch) {
@@ -64,6 +66,7 @@ class MainActivity : ComponentActivity() {
                     onAuthenticated = { loadedProfile ->
                         profileStore.saveProfile(loadedProfile)
                         profile = loadedProfile
+                        economy = economyStore.load(loadedProfile.username)
                         isLoggedIn = true
                     }
                 )
@@ -77,18 +80,62 @@ class MainActivity : ComponentActivity() {
                         netPrefs.edit().putString("server_host", newHost).apply()
                     },
                     profile = profile,
-                    onToggleGender = {
-                        val nextGender = if (profile.gender == PlayerGender.MALE) PlayerGender.FEMALE else PlayerGender.MALE
-                        val updated = profile.copy(gender = nextGender)
-                        profile = updated
-                        profileStore.saveProfile(updated)
-                        scope.launch { SupabaseClient.syncProfile(updated) }
+                    economy = economy,
+                    maxAllowedBoosterLevel = economyStore.maxAllowedBoosterLevelForTitle(profile.totalCredits),
+                    onWatchAdReward = {
+                        val (newCoins, newCount) = economyStore.recordAdWatched(economy.coins, economy.adsWatchedToday)
+                        economy = economy.copy(coins = newCoins, adsWatchedToday = newCount)
+                    },
+                    onClaimDailyBonus = {
+                        val newCoins = economyStore.claimDailyBonus(economy.coins, economy.streakDay)
+                        economy = economy.copy(coins = newCoins, dailyBonusClaimedToday = true)
+                    },
+                    onBuyCoinBundle = { bundle ->
+                        val nextCoins = economy.coins + bundle.coins
+                        economyStore.saveCoins(nextCoins)
+                        economy = economy.copy(coins = nextCoins)
+                    },
+                    onUpgradeOrBuyBooster = { bType ->
+                        val curLvl = economy.boosterLevels[bType] ?: 0
+                        val cost = bType.upgradeCostFromLevel(curLvl)
+                        if (economy.coins >= cost && curLvl < 10) {
+                            val nextCoins = economy.coins - cost
+                            val nextLvl = curLvl + 1
+                            val nextCharges = (economy.boosterCharges[bType] ?: 0) + 1
+                            economyStore.saveCoins(nextCoins)
+                            economyStore.saveBoosterState(bType, nextLvl, nextCharges)
+                            economy = economy.copy(
+                                coins = nextCoins,
+                                boosterLevels = economy.boosterLevels + (bType to nextLvl),
+                                boosterCharges = economy.boosterCharges + (bType to nextCharges)
+                            )
+                        }
+                    },
+                    onUpdateAudioSettings = { mOn, mVol, sOn, sVol, vib ->
+                        economyStore.saveAudioSettings(mOn, mVol, sOn, sVol, vib)
+                        economy = economy.copy(
+                            musicEnabled = mOn,
+                            musicVolume = mVol,
+                            sfxEnabled = sOn,
+                            sfxVolume = sVol,
+                            vibrationEnabled = vib
+                        )
+                    },
+                    onUpdateProfileAppearance = { newDisplayName, newAvatarIdx, isFemale ->
+                        val nextGender = if (isFemale) PlayerGender.FEMALE else PlayerGender.MALE
+                        val updatedProfile = profile.copy(gender = nextGender)
+                        profile = updatedProfile
+                        profileStore.saveProfile(updatedProfile)
+                        economyStore.saveProfileAppearance(newDisplayName, newAvatarIdx)
+                        economy = economy.copy(displayName = newDisplayName, avatarIndex = newAvatarIdx)
+                        scope.launch { SupabaseClient.syncProfile(updatedProfile) }
                     },
                     onPlayOnline = {
                         isSearching = true
                         isOnlineSearch = true
                         searchStatus = ""
                         incomingOpponentState = null
+                        incomingOpponentBooster = ""
                         incomingRottenTick = 0
                         val client = HaioClient(
                             hostAndPort = serverHost,
@@ -98,19 +145,21 @@ class MainActivity : ComponentActivity() {
                                 isSearching = false
                                 inGame = true
                             },
-                            onOpponentEvent = { idx, score, rotten ->
+                            onOpponentEvent = { idx, score, rotten, booster ->
                                 incomingOpponentState = Triple(idx, score, rotten)
+                                incomingOpponentBooster = booster
                             },
                             onReceiveRotten = { incomingRottenTick++ },
                             onStatusChanged = { searchStatus = it }
                         )
                         activeTransport = client
-                        client.findMatch(profile.username)
+                        client.findMatch(economy.displayName)
                     },
                     onHostLocalWifi = {
                         isSearching = true
                         isOnlineSearch = false
                         incomingOpponentState = null
+                        incomingOpponentBooster = ""
                         incomingRottenTick = 0
                         val pin = DirectPeerTransport.generatePin()
                         val peer = DirectPeerTransport(
@@ -120,8 +169,9 @@ class MainActivity : ComponentActivity() {
                                 isSearching = false
                                 inGame = true
                             },
-                            onOpponentEvent = { idx, score, rotten ->
+                            onOpponentEvent = { idx, score, rotten, booster ->
                                 incomingOpponentState = Triple(idx, score, rotten)
+                                incomingOpponentBooster = booster
                             },
                             onReceiveRotten = { incomingRottenTick++ },
                             onStatusChanged = { searchStatus = it }
@@ -133,6 +183,7 @@ class MainActivity : ComponentActivity() {
                         isSearching = true
                         isOnlineSearch = false
                         incomingOpponentState = null
+                        incomingOpponentBooster = ""
                         incomingRottenTick = 0
                         val peer = DirectPeerTransport(
                             onMatchFound = { _, _ ->
@@ -141,8 +192,9 @@ class MainActivity : ComponentActivity() {
                                 isSearching = false
                                 inGame = true
                             },
-                            onOpponentEvent = { idx, score, rotten ->
+                            onOpponentEvent = { idx, score, rotten, booster ->
                                 incomingOpponentState = Triple(idx, score, rotten)
+                                incomingOpponentBooster = booster
                             },
                             onReceiveRotten = { incomingRottenTick++ },
                             onStatusChanged = { searchStatus = it }
@@ -154,6 +206,7 @@ class MainActivity : ComponentActivity() {
                         isSearching = true
                         isOnlineSearch = false
                         incomingOpponentState = null
+                        incomingOpponentBooster = ""
                         incomingRottenTick = 0
                         val peer = DirectPeerTransport(
                             onMatchFound = { _, _ ->
@@ -162,8 +215,9 @@ class MainActivity : ComponentActivity() {
                                 isSearching = false
                                 inGame = true
                             },
-                            onOpponentEvent = { idx, score, rotten ->
+                            onOpponentEvent = { idx, score, rotten, booster ->
                                 incomingOpponentState = Triple(idx, score, rotten)
+                                incomingOpponentBooster = booster
                             },
                             onReceiveRotten = { incomingRottenTick++ },
                             onStatusChanged = { searchStatus = it }
@@ -175,6 +229,7 @@ class MainActivity : ComponentActivity() {
                         isSearching = true
                         isOnlineSearch = false
                         incomingOpponentState = null
+                        incomingOpponentBooster = ""
                         incomingRottenTick = 0
                         val peer = DirectPeerTransport(
                             onMatchFound = { _, _ ->
@@ -183,8 +238,9 @@ class MainActivity : ComponentActivity() {
                                 isSearching = false
                                 inGame = true
                             },
-                            onOpponentEvent = { idx, score, rotten ->
+                            onOpponentEvent = { idx, score, rotten, booster ->
                                 incomingOpponentState = Triple(idx, score, rotten)
+                                incomingOpponentBooster = booster
                             },
                             onReceiveRotten = { incomingRottenTick++ },
                             onStatusChanged = { searchStatus = it }
@@ -207,15 +263,24 @@ class MainActivity : ComponentActivity() {
                     transport = activeTransport,
                     totalCredits = profile.totalCredits,
                     gender = profile.gender,
+                    economy = economy,
                     incomingOpponentState = incomingOpponentState,
+                    incomingOpponentBooster = incomingOpponentBooster,
                     incomingRottenTick = incomingRottenTick,
-                    onSellFruitsAndExit = { earnedCredits, matchScore ->
+                    onSellFruitsAndExit = { earnedCredits, earnedCoins, matchScore ->
                         val updated = profile.copy(
                             totalCredits = profile.totalCredits + earnedCredits,
                             highScore = maxOf(profile.highScore, matchScore)
                         )
                         profile = updated
                         profileStore.saveProfile(updated)
+
+                        if (earnedCoins > 0) {
+                            val nextCoins = economy.coins + earnedCoins
+                            economyStore.saveCoins(nextCoins)
+                            economy = economy.copy(coins = nextCoins)
+                        }
+
                         scope.launch { SupabaseClient.syncProfile(updated) }
 
                         activeTransport?.close()

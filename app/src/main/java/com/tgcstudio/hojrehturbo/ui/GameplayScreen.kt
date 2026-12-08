@@ -4,9 +4,11 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
@@ -42,9 +44,17 @@ data class ThrownProjectile(
 
 data class ScorePopup(
     val id: Long,
-    val points: Int,
+    val label: String,
+    val color: Color,
     val xFraction: Float,
     val yFraction: Float
+)
+
+data class FallingCheque(
+    val id: Long,
+    val xFraction: Float,
+    val yFraction: Float,
+    val speed: Float
 )
 
 @Composable
@@ -54,18 +64,23 @@ fun GameplayScreen(
     transport: MatchTransport?,
     totalCredits: Int,
     gender: PlayerGender,
+    economy: GameEconomyState,
     incomingOpponentState: Triple<Int, Int, Int>?,
+    incomingOpponentBooster: String,
     incomingRottenTick: Int,
-    onSellFruitsAndExit: (earnedCredits: Int, matchScore: Int) -> Unit
+    onSellFruitsAndExit: (earnedCredits: Int, earnedCoins: Int, matchScore: Int) -> Unit
 ) {
     val context = LocalContext.current
     val cleanFrames = remember { sliceSpriteSheet(context, "shagerd_clean", cols = 6, rows = 4, totalFrames = 24) }
     val broomFrames = remember { sliceSpriteSheet(context, "shagerd_broom", cols = 6, rows = 4, totalFrames = 24) }
 
-    // 2x Rotten Capacity (200) for 2x longer matches
     val maxRottenCap = 200
+    val playerLevel = ProgressionSystem.calculateLevel(totalCredits)
+    val playerTitle = BazaarTitle.fromLevel(playerLevel).getTitle(gender)
 
-    var me by remember { mutableStateOf(PlayerState("حجره شما", isBot = false, maxCapacity = maxRottenCap)) }
+    var me by remember {
+        mutableStateOf(PlayerState(economy.displayName, isBot = false, maxCapacity = maxRottenCap))
+    }
     var leftEnemy by remember {
         mutableStateOf(
             PlayerState(
@@ -82,150 +97,232 @@ fun GameplayScreen(
         )
     }
 
+    // Active booster timers (remaining ms) & one-time match use flags
+    val activeBoosterRemainingMs = remember { mutableStateMapOf<BoosterType, Long>() }
+    val usedBoostersInMatch = remember { mutableStateMapOf<BoosterType, Boolean>() }
+    var leftEnemyBoosterId by remember { mutableStateOf("") }
+    var rightEnemyBoosterId by remember { mutableStateOf("") }
+
     val spawnCounts = remember { mutableStateMapOf<FruitType, Int>() }
     val gatheredBasket = remember { mutableStateMapOf<FruitType, Int>() }
 
     var fruits by remember { mutableStateOf(listOf<FallingFruit>()) }
+    var cheques by remember { mutableStateOf(listOf<FallingCheque>()) }
     var projectiles by remember { mutableStateOf(listOf<ThrownProjectile>()) }
     var scorePopups by remember { mutableStateOf(listOf<ScorePopup>()) }
+    var earnedMatchCoins by remember { mutableStateOf(0) }
     var elapsedSeconds by remember { mutableStateOf(0) }
     var nextId by remember { mutableStateOf(1L) }
     var shagerdAnimTick by remember { mutableStateOf(0) }
 
-    // Stage 2+ on a 200-capacity floor triggers at 80 rotten buildup
     val broomThreshold = 80
     val isBrooming = me.rottenCapacity >= broomThreshold
 
-    LaunchedEffect(incomingOpponentState) {
+    val meEliminated = me.rottenCapacity >= maxRottenCap
+    val leftEliminated = leftEnemy.rottenCapacity >= maxRottenCap
+    val rightEliminated = rightEnemy.rottenCapacity >= maxRottenCap
+
+    LaunchedEffect(incomingOpponentState, incomingOpponentBooster) {
         incomingOpponentState?.let { (enemyIdx, score, rotten) ->
             if (isTwoPlayerTest || enemyIdx == 0) {
                 leftEnemy = leftEnemy.copy(score = score, rottenCapacity = rotten.coerceAtMost(maxRottenCap))
+                leftEnemyBoosterId = incomingOpponentBooster
             } else {
                 rightEnemy = rightEnemy.copy(score = score, rottenCapacity = rotten.coerceAtMost(maxRottenCap))
+                rightEnemyBoosterId = incomingOpponentBooster
             }
         }
     }
 
     LaunchedEffect(incomingRottenTick) {
-        if (incomingRottenTick > 0) {
-            val randomRotten = "fruit_${FruitType.entries.random().baseName}_rotten"
-            projectiles = projectiles + ThrownProjectile(
-                id = nextId++,
-                assetName = randomRotten,
-                startX = 0.22f,
-                startY = 0.08f,
-                targetX = 0.50f,
-                targetY = 0.84f
-            )
-            me = me.copy(rottenCapacity = (me.rottenCapacity + 14).coerceAtMost(maxRottenCap))
-            transport?.sendScoreUpdate(me.score, me.rottenCapacity)
+        if (incomingRottenTick > 0 && !meEliminated) {
+            // Shield booster blocks incoming rotten fruit attacks!
+            if ((activeBoosterRemainingMs[BoosterType.SHIELD] ?: 0L) > 0L) {
+                scorePopups = scorePopups + ScorePopup(nextId++, "سپر محافظ! 🛡️", Color(0xFF69F0AE), 0.50f, 0.72f)
+            } else {
+                val randomRotten = "fruit_${FruitType.entries.random().baseName}_rotten"
+                projectiles = projectiles + ThrownProjectile(
+                    id = nextId++,
+                    assetName = randomRotten,
+                    startX = 0.22f,
+                    startY = 0.08f,
+                    targetX = 0.50f,
+                    targetY = 0.84f
+                )
+                me = me.copy(rottenCapacity = (me.rottenCapacity + 14).coerceAtMost(maxRottenCap))
+                transport?.sendScoreUpdate(me.score, me.rottenCapacity, activeBoosterRemainingMs.keys.firstOrNull()?.id ?: "")
+            }
         }
     }
 
-    // 2x Session Credit Cap (100 credits per match)
     val sessionCreditCap = 100
     val sessionCreditValue = gatheredBasket.entries.sumOf { (type, count) ->
         type.tier.creditValue * count
     }.coerceAtMost(sessionCreditCap)
 
-    val winnerText = remember(me, leftEnemy, rightEnemy, sessionCreditValue) {
+    // Last-Survivor Match End Logic:
+    // Match ends only when:
+    // 1) All players are eliminated, OR
+    // 2) Only 1 survivor remains alive (last survivor wins!), OR
+    // 3) Survivor reaches the 100-credit basket cap
+    val activeSurvivors = listOf(!meEliminated, !leftEliminated, !rightEliminated).count { it }
+    val matchOverReason = remember(meEliminated, leftEliminated, rightEliminated, activeSurvivors, sessionCreditValue) {
         when {
-            me.isEliminated || me.rottenCapacity >= maxRottenCap -> "حجره شما پر از میوه گندیده شد!"
-            (leftEnemy.isEliminated || leftEnemy.rottenCapacity >= maxRottenCap) &&
-                (rightEnemy.isEliminated || rightEnemy.rottenCapacity >= maxRottenCap) -> "پیروزی! حجره شما پابرجا ماند!"
+            activeSurvivors == 0 -> "پایان رقابت! همه حجره‌ها پر شدند"
+            activeSurvivors == 1 && !meEliminated -> "پیروزی! شما آخرین بازمانده بازار شدید!"
+            activeSurvivors == 1 && meEliminated -> "حجره شما پر شد! نفر آخر برنده شد"
             sessionCreditValue >= sessionCreditCap -> "پایان دست! سبد پر شد (سقف ۱۰۰ اعتبار)"
             else -> null
         }
     }
 
-    LaunchedEffect(winnerText) {
+    LaunchedEffect(matchOverReason) {
         var tick = 0
-        while (winnerText == null) {
+        while (matchOverReason == null) {
             delay(33L)
             tick++
             if (tick % 3 == 0) shagerdAnimTick++
             if (tick % 30 == 0) elapsedSeconds++
 
-            // Active broom sweeping when rotten buildup reaches Stage 2+ (80/200)
-            if (tick % 45 == 0 && me.rottenCapacity >= broomThreshold) {
-                me = me.copy(rottenCapacity = (me.rottenCapacity - 6).coerceAtLeast(0))
-                transport?.sendScoreUpdate(me.score, me.rottenCapacity)
+            // Tick down active boosters
+            val expired = mutableListOf<BoosterType>()
+            activeBoosterRemainingMs.forEach { (bType, rem) ->
+                val nextRem = rem - 33L
+                if (nextRem <= 0L) expired.add(bType)
+                else activeBoosterRemainingMs[bType] = nextRem
             }
+            expired.forEach { activeBoosterRemainingMs.remove(it) }
 
-            // Ramp speed half as fast (every 16s instead of 8s) to match 2x gameplay length
-            val speedMultiplier = 1f + (elapsedSeconds / 16f) * 0.30f
-            val spawnInterval = (24 - (elapsedSeconds / 8)).coerceAtLeast(9)
+            val restActive = (activeBoosterRemainingMs[BoosterType.REST] ?: 0L) > 0L
+            val speedActive = (activeBoosterRemainingMs[BoosterType.SPEED] ?: 0L) > 0L
+            val moneyActive = (activeBoosterRemainingMs[BoosterType.MONEY] ?: 0L) > 0L
+            val valueActive = (activeBoosterRemainingMs[BoosterType.VALUE] ?: 0L) > 0L
+            val shieldActive = (activeBoosterRemainingMs[BoosterType.SHIELD] ?: 0L) > 0L
 
-            if (tick % spawnInterval == 0) {
-                val rotten = Random.nextFloat() < 0.65f
-                val availableGoodTypes = FruitType.entries.filter {
-                    (spawnCounts[it] ?: 0) < it.tier.maxDropsPerSession
+            if (!meEliminated) {
+                // Broom sweeps away rotten buildup at Stage 2+ (80/200)
+                if (tick % 45 == 0 && me.rottenCapacity >= broomThreshold) {
+                    me = me.copy(rottenCapacity = (me.rottenCapacity - 6).coerceAtLeast(0))
+                    transport?.sendScoreUpdate(me.score, me.rottenCapacity, activeBoosterRemainingMs.keys.firstOrNull()?.id ?: "")
                 }
 
-                val chosenType = if (!rotten && availableGoodTypes.isNotEmpty()) {
-                    val selected = availableGoodTypes.random()
-                    spawnCounts[selected] = (spawnCounts[selected] ?: 0) + 1
-                    selected
-                } else {
-                    FruitType.entries.random()
+                val baseSpeedMultiplier = 1f + (elapsedSeconds / 16f) * 0.30f
+                val speedMultiplier = if (speedActive) baseSpeedMultiplier * 0.45f else baseSpeedMultiplier
+                val spawnInterval = (24 - (elapsedSeconds / 8)).coerceAtLeast(9)
+
+                if (tick % spawnInterval == 0) {
+                    val rotten = Random.nextFloat() < 0.65f
+                    val availableGoodTypes = FruitType.entries.filter {
+                        (spawnCounts[it] ?: 0) < it.tier.maxDropsPerSession
+                    }
+
+                    val chosenType = if (!rotten && availableGoodTypes.isNotEmpty()) {
+                        val selected = availableGoodTypes.random()
+                        spawnCounts[selected] = (spawnCounts[selected] ?: 0) + 1
+                        selected
+                    } else {
+                        FruitType.entries.random()
+                    }
+
+                    val finalRotten = if (availableGoodTypes.isEmpty()) true else rotten
+
+                    fruits = fruits + FallingFruit(
+                        id = nextId++,
+                        type = chosenType,
+                        isRotten = finalRotten,
+                        xFraction = Random.nextFloat() * 0.74f + 0.13f,
+                        yFraction = 0.05f,
+                        speed = 0.012f * speedMultiplier
+                    )
                 }
 
-                val finalRotten = if (availableGoodTypes.isEmpty()) true else rotten
+                // Money Booster spawns frequent +10 coin cheques!
+                if (moneyActive && tick % 12 == 0) {
+                    cheques = cheques + FallingCheque(
+                        id = nextId++,
+                        xFraction = Random.nextFloat() * 0.74f + 0.13f,
+                        yFraction = 0.05f,
+                        speed = 0.011f
+                    )
+                }
 
-                fruits = fruits + FallingFruit(
-                    id = nextId++,
-                    type = chosenType,
-                    isRotten = finalRotten,
-                    xFraction = Random.nextFloat() * 0.74f + 0.13f,
-                    yFraction = 0.05f,
-                    speed = 0.012f * speedMultiplier
-                )
-            }
+                // Rest Booster automatically gathers healthy fruits mid-air!
+                if (restActive) {
+                    val autoGathered = fruits.filter { !it.isRotten && it.yFraction >= 0.35f }
+                    if (autoGathered.isNotEmpty()) {
+                        var bonusPts = 0
+                        autoGathered.forEach { gf ->
+                            val mult = if (valueActive) 2 else 1
+                            bonusPts += gf.type.tier.points * mult
+                            gatheredBasket[gf.type] = (gatheredBasket[gf.type] ?: 0) + mult
+                            scorePopups = scorePopups + ScorePopup(
+                                nextId++,
+                                "+${gf.type.tier.points * mult}",
+                                Color(0xFF69F0AE),
+                                gf.xFraction,
+                                gf.yFraction
+                            )
+                        }
+                        me = me.copy(score = me.score + bonusPts)
+                        fruits = fruits.filterNot { f -> autoGathered.any { it.id == f.id } }
+                    }
+                }
 
-            var addedRotten = 0
-            fruits = fruits.mapNotNull { f ->
-                val newY = f.yFraction + f.speed
-                if (newY >= 0.86f) {
-                    if (f.isRotten) addedRotten += 14
-                    null
-                } else {
-                    f.copy(yFraction = newY)
+                var addedRotten = 0
+                fruits = fruits.mapNotNull { f ->
+                    val newY = f.yFraction + f.speed
+                    if (newY >= 0.86f) {
+                        if (f.isRotten && !shieldActive) addedRotten += 14
+                        null
+                    } else {
+                        f.copy(yFraction = newY)
+                    }
+                }
+
+                cheques = cheques.mapNotNull { c ->
+                    val newY = c.yFraction + c.speed
+                    if (newY >= 0.86f) null else c.copy(yFraction = newY)
+                }
+
+                if (addedRotten > 0) {
+                    me = me.copy(rottenCapacity = (me.rottenCapacity + addedRotten).coerceAtMost(maxRottenCap))
+                    transport?.sendScoreUpdate(me.score, me.rottenCapacity, activeBoosterRemainingMs.keys.firstOrNull()?.id ?: "")
                 }
             }
 
-            if (addedRotten > 0) {
-                me = me.copy(rottenCapacity = (me.rottenCapacity + addedRotten).coerceAtMost(maxRottenCap))
-                transport?.sendScoreUpdate(me.score, me.rottenCapacity)
-            }
-
+            // Bot simulation continues until only 1 survivor remains
             if (isBotMatch && !isTwoPlayerTest && tick % 24 == 0) {
-                if (!leftEnemy.isEliminated && leftEnemy.rottenCapacity < maxRottenCap) {
+                if (!leftEliminated) {
                     leftEnemy = leftEnemy.copy(
                         score = leftEnemy.score + Random.nextInt(3, 9),
-                        rottenCapacity = (leftEnemy.rottenCapacity + Random.nextInt(1, 6)).coerceAtMost(maxRottenCap)
+                        rottenCapacity = (leftEnemy.rottenCapacity + Random.nextInt(2, 7)).coerceAtMost(maxRottenCap)
                     )
                     if (Random.nextFloat() < 0.16f) {
                         val randomRotten = "fruit_${FruitType.entries.random().baseName}_rotten"
-                        if (Random.nextBoolean()) {
+                        if (!meEliminated && (rightEliminated || Random.nextBoolean())) {
                             projectiles = projectiles + ThrownProjectile(nextId++, randomRotten, 0.18f, 0.08f, 0.50f, 0.84f)
-                            me = me.copy(rottenCapacity = (me.rottenCapacity + 9).coerceAtMost(maxRottenCap))
-                        } else {
+                            if (!shieldActive) {
+                                me = me.copy(rottenCapacity = (me.rottenCapacity + 9).coerceAtMost(maxRottenCap))
+                            }
+                        } else if (!rightEliminated) {
                             projectiles = projectiles + ThrownProjectile(nextId++, randomRotten, 0.18f, 0.08f, 0.82f, 0.08f)
                             rightEnemy = rightEnemy.copy(rottenCapacity = (rightEnemy.rottenCapacity + 11).coerceAtMost(maxRottenCap))
                         }
                     }
                 }
-                if (!rightEnemy.isEliminated && rightEnemy.rottenCapacity < maxRottenCap) {
+                if (!rightEliminated) {
                     rightEnemy = rightEnemy.copy(
                         score = rightEnemy.score + Random.nextInt(3, 9),
-                        rottenCapacity = (rightEnemy.rottenCapacity + Random.nextInt(1, 6)).coerceAtMost(maxRottenCap)
+                        rottenCapacity = (rightEnemy.rottenCapacity + Random.nextInt(2, 7)).coerceAtMost(maxRottenCap)
                     )
                     if (Random.nextFloat() < 0.16f) {
                         val randomRotten = "fruit_${FruitType.entries.random().baseName}_rotten"
-                        if (Random.nextBoolean()) {
+                        if (!meEliminated && (leftEliminated || Random.nextBoolean())) {
                             projectiles = projectiles + ThrownProjectile(nextId++, randomRotten, 0.82f, 0.08f, 0.50f, 0.84f)
-                            me = me.copy(rottenCapacity = (me.rottenCapacity + 9).coerceAtMost(maxRottenCap))
-                        } else {
+                            if (!shieldActive) {
+                                me = me.copy(rottenCapacity = (me.rottenCapacity + 9).coerceAtMost(maxRottenCap))
+                            }
+                        } else if (!leftEliminated) {
                             projectiles = projectiles + ThrownProjectile(nextId++, randomRotten, 0.82f, 0.08f, 0.18f, 0.08f)
                             leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 11).coerceAtMost(maxRottenCap))
                         }
@@ -235,29 +332,53 @@ fun GameplayScreen(
         }
     }
 
+    val myAvatarRes = if (economy.avatarIndex == 0) "ic_avatar_default" else "ic_avatar_${economy.avatarIndex}"
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color(0xFF1E130C))) {
         val screenWidth = maxWidth
         val screenHeight = maxHeight
 
         AssetImage(name = "bg_gameplay", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
 
+        // Top HUD with Active Booster Badges under Avatars
         Row(
             modifier = Modifier.fillMaxWidth().padding(10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            PlayerHudCard(leftEnemy, maxRottenCap, Modifier.weight(1f), accent = Color(0xFFE57373))
-            PlayerHudCard(me, maxRottenCap, Modifier.weight(1.15f), accent = Color(0xFFFFD54F), extraInfo = "$sessionCreditValue/$sessionCreditCap اعتبار")
+            PlayerHudCard(
+                player = leftEnemy,
+                maxRottenCap = maxRottenCap,
+                avatarAsset = "ic_avatar_1",
+                activeBoosterId = leftEnemyBoosterId,
+                modifier = Modifier.weight(1f),
+                accent = Color(0xFFE57373)
+            )
+            PlayerHudCard(
+                player = me,
+                maxRottenCap = maxRottenCap,
+                avatarAsset = myAvatarRes,
+                activeBoosterId = activeBoosterRemainingMs.keys.firstOrNull()?.id ?: "",
+                modifier = Modifier.weight(1.2f),
+                accent = Color(0xFFFFD54F),
+                extraInfo = "$sessionCreditValue/$sessionCreditCap"
+            )
             if (!isTwoPlayerTest) {
-                PlayerHudCard(rightEnemy, maxRottenCap, Modifier.weight(1f), accent = Color(0xFF64B5F6))
+                PlayerHudCard(
+                    player = rightEnemy,
+                    maxRottenCap = maxRottenCap,
+                    avatarAsset = "ic_avatar_2",
+                    activeBoosterId = rightEnemyBoosterId,
+                    modifier = Modifier.weight(1f),
+                    accent = Color(0xFF64B5F6)
+                )
             }
         }
 
-        // Rotten pile splat decal on floor (Stage 1..5 scaled across 200 capacity: 40 per stage)
         val decalLevel = ((me.rottenCapacity / 40) + 1).coerceIn(1, 5)
         if (me.rottenCapacity > 0) {
             AssetImage(
                 name = "decal_splat_$decalLevel",
-                modifier = Modifier.align(Alignment.BottomCenter).size(105.dp).padding(bottom = 12.dp)
+                modifier = Modifier.align(Alignment.BottomCenter).size(105.dp).padding(bottom = 64.dp)
             )
         }
 
@@ -266,7 +387,7 @@ fun GameplayScreen(
                 .align(Alignment.BottomCenter)
                 .offset(x = (-18).dp)
                 .size(135.dp)
-                .padding(bottom = 10.dp)
+                .padding(bottom = 60.dp)
             if (broomFrames.isNotEmpty()) {
                 Image(
                     bitmap = broomFrames[shagerdAnimTick % broomFrames.size],
@@ -296,82 +417,186 @@ fun GameplayScreen(
             }
         }
 
-        fruits.forEach { fruit ->
-            val assetName = "fruit_${fruit.type.baseName}_${if (fruit.isRotten) "rotten" else "good"}"
+        // In-Game Booster Activation Bar along the bottom edge
+        val unlockedBoosters = BoosterType.entries.filter { (economy.boosterLevels[it] ?: 0) > 0 }
+        if (unlockedBoosters.isNotEmpty() && !meEliminated) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 10.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xDD123C3E))
+                    .border(1.5.dp, Color(0xFFD99B52), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                unlockedBoosters.forEach { b ->
+                    val bLvl = economy.boosterLevels[b] ?: 1
+                    val alreadyUsed = usedBoostersInMatch[b] == true
+                    val remMs = activeBoosterRemainingMs[b] ?: 0L
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(if (remMs > 0L) Color(0x88FFD54F) else Color(0x660A1D1F))
+                            .border(
+                                1.5.dp,
+                                if (remMs > 0L) Color(0xFFFFEA00) else if (alreadyUsed) Color.Gray else Color(0xFFD99B52),
+                                CircleShape
+                            )
+                            .alpha(if (alreadyUsed && remMs <= 0L) 0.4f else 1f)
+                            .then(
+                                if (!alreadyUsed) Modifier.clickable {
+                                    usedBoostersInMatch[b] = true
+                                    activeBoosterRemainingMs[b] = (b.durationForLevel(bLvl) * 1000L).toLong()
+                                    transport?.sendScoreUpdate(me.score, me.rottenCapacity, b.id)
+                                } else Modifier
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AssetImage(name = b.iconName, modifier = Modifier.size(32.dp), fallbackLabel = b.fallbackEmoji)
+                        if (remMs > 0L) {
+                            Text(
+                                text = "${(remMs / 1000) + 1}s",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .background(Color(0xAA000000), RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Falling Bank Cheques (Money Booster: +10 coins each)
+        cheques.forEach { cheque ->
             Box(
                 modifier = Modifier
-                    .offset(x = screenWidth * fruit.xFraction - 32.dp, y = screenHeight * fruit.yFraction)
-                    .size(64.dp)
+                    .offset(x = screenWidth * cheque.xFraction - 28.dp, y = screenHeight * cheque.yFraction)
+                    .size(56.dp)
                     .clickable {
-                        if (!fruit.isRotten) {
-                            val earnedPts = fruit.type.tier.points
-                            me = me.copy(score = me.score + earnedPts)
-                            gatheredBasket[fruit.type] = (gatheredBasket[fruit.type] ?: 0) + 1
-                            scorePopups = scorePopups + ScorePopup(
-                                id = nextId++,
-                                points = earnedPts,
-                                xFraction = fruit.xFraction,
-                                yFraction = fruit.yFraction
-                            )
-                        } else {
-                            me = me.copy(rottenCapacity = (me.rottenCapacity + 12).coerceAtMost(maxRottenCap))
-                        }
-                        transport?.sendScoreUpdate(me.score, me.rottenCapacity)
-                        fruits = fruits.filterNot { it.id == fruit.id }
-                    }
-                    .pointerInput(fruit.id) {
-                        detectHorizontalDragGestures { _, dragAmount ->
-                            if (fruit.isRotten) {
-                                if (dragAmount < -15f && !leftEnemy.isEliminated && leftEnemy.rottenCapacity < maxRottenCap) {
-                                    projectiles = projectiles + ThrownProjectile(
-                                        id = nextId++,
-                                        assetName = assetName,
-                                        startX = fruit.xFraction,
-                                        startY = fruit.yFraction,
-                                        targetX = 0.18f,
-                                        targetY = 0.06f
-                                    )
-                                    leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 14).coerceAtMost(maxRottenCap))
-                                    transport?.sendThrowRotten(0)
-                                    fruits = fruits.filterNot { it.id == fruit.id }
-                                } else if (dragAmount > 15f) {
-                                    val targetIdx = if (isTwoPlayerTest) 0 else 1
-                                    val targetX = if (isTwoPlayerTest) 0.18f else 0.82f
-                                    if (isTwoPlayerTest && !leftEnemy.isEliminated && leftEnemy.rottenCapacity < maxRottenCap) {
-                                        projectiles = projectiles + ThrownProjectile(
-                                            id = nextId++,
-                                            assetName = assetName,
-                                            startX = fruit.xFraction,
-                                            startY = fruit.yFraction,
-                                            targetX = targetX,
-                                            targetY = 0.06f
-                                        )
-                                        leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 14).coerceAtMost(maxRottenCap))
-                                        transport?.sendThrowRotten(targetIdx)
-                                        fruits = fruits.filterNot { it.id == fruit.id }
-                                    } else if (!rightEnemy.isEliminated && rightEnemy.rottenCapacity < maxRottenCap) {
-                                        projectiles = projectiles + ThrownProjectile(
-                                            id = nextId++,
-                                            assetName = assetName,
-                                            startX = fruit.xFraction,
-                                            startY = fruit.yFraction,
-                                            targetX = targetX,
-                                            targetY = 0.06f
-                                        )
-                                        rightEnemy = rightEnemy.copy(rottenCapacity = (rightEnemy.rottenCapacity + 14).coerceAtMost(maxRottenCap))
-                                        transport?.sendThrowRotten(targetIdx)
-                                        fruits = fruits.filterNot { it.id == fruit.id }
-                                    }
-                                }
-                            }
-                        }
+                        earnedMatchCoins += 10
+                        scorePopups = scorePopups + ScorePopup(
+                            nextId++,
+                            "+10 سکه",
+                            Color(0xFF69F0AE),
+                            cheque.xFraction,
+                            cheque.yFraction
+                        )
+                        cheques = cheques.filterNot { it.id == cheque.id }
                     },
                 contentAlignment = Alignment.Center
             ) {
-                AssetImage(
-                    name = assetName,
-                    modifier = Modifier.fillMaxSize(),
-                    fallbackLabel = if (fruit.isRotten) "🤢" else "+${fruit.type.tier.points}"
+                AssetImage(name = "ic_cheque", modifier = Modifier.fillMaxSize(), fallbackLabel = "💵+10")
+            }
+        }
+
+        // Falling Fruits
+        if (!meEliminated) {
+            fruits.forEach { fruit ->
+                val assetName = "fruit_${fruit.type.baseName}_${if (fruit.isRotten) "rotten" else "good"}"
+                val valueActive = (activeBoosterRemainingMs[BoosterType.VALUE] ?: 0L) > 0L
+                val shieldActive = (activeBoosterRemainingMs[BoosterType.SHIELD] ?: 0L) > 0L
+
+                Box(
+                    modifier = Modifier
+                        .offset(x = screenWidth * fruit.xFraction - 32.dp, y = screenHeight * fruit.yFraction)
+                        .size(64.dp)
+                        .clickable {
+                            if (!fruit.isRotten) {
+                                val mult = if (valueActive) 2 else 1
+                                val earnedPts = fruit.type.tier.points * mult
+                                me = me.copy(score = me.score + earnedPts)
+                                gatheredBasket[fruit.type] = (gatheredBasket[fruit.type] ?: 0) + mult
+                                scorePopups = scorePopups + ScorePopup(
+                                    id = nextId++,
+                                    label = "+$earnedPts",
+                                    color = if (valueActive) Color(0xFF69F0AE) else Color(0xFFFFEA00),
+                                    xFraction = fruit.xFraction,
+                                    yFraction = fruit.yFraction
+                                )
+                            } else if (!shieldActive) {
+                                me = me.copy(rottenCapacity = (me.rottenCapacity + 12).coerceAtMost(maxRottenCap))
+                            }
+                            transport?.sendScoreUpdate(me.score, me.rottenCapacity, activeBoosterRemainingMs.keys.firstOrNull()?.id ?: "")
+                            fruits = fruits.filterNot { it.id == fruit.id }
+                        }
+                        .pointerInput(fruit.id) {
+                            detectHorizontalDragGestures { _, dragAmount ->
+                                if (fruit.isRotten) {
+                                    if (dragAmount < -15f && !leftEliminated) {
+                                        projectiles = projectiles + ThrownProjectile(
+                                            id = nextId++,
+                                            assetName = assetName,
+                                            startX = fruit.xFraction,
+                                            startY = fruit.yFraction,
+                                            targetX = 0.18f,
+                                            targetY = 0.06f
+                                        )
+                                        leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 14).coerceAtMost(maxRottenCap))
+                                        transport?.sendThrowRotten(0)
+                                        fruits = fruits.filterNot { it.id == fruit.id }
+                                    } else if (dragAmount > 15f) {
+                                        val targetIdx = if (isTwoPlayerTest) 0 else 1
+                                        val targetX = if (isTwoPlayerTest) 0.18f else 0.82f
+                                        if (isTwoPlayerTest && !leftEliminated) {
+                                            projectiles = projectiles + ThrownProjectile(
+                                                id = nextId++,
+                                                assetName = assetName,
+                                                startX = fruit.xFraction,
+                                                startY = fruit.yFraction,
+                                                targetX = targetX,
+                                                targetY = 0.06f
+                                            )
+                                            leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 14).coerceAtMost(maxRottenCap))
+                                            transport?.sendThrowRotten(targetIdx)
+                                            fruits = fruits.filterNot { it.id == fruit.id }
+                                        } else if (!rightEliminated) {
+                                            projectiles = projectiles + ThrownProjectile(
+                                                id = nextId++,
+                                                assetName = assetName,
+                                                startX = fruit.xFraction,
+                                                startY = fruit.yFraction,
+                                                targetX = targetX,
+                                                targetY = 0.06f
+                                            )
+                                            rightEnemy = rightEnemy.copy(rottenCapacity = (rightEnemy.rottenCapacity + 14).coerceAtMost(maxRottenCap))
+                                            transport?.sendThrowRotten(targetIdx)
+                                            fruits = fruits.filterNot { it.id == fruit.id }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    AssetImage(
+                        name = assetName,
+                        modifier = Modifier.fillMaxSize(),
+                        fallbackLabel = if (fruit.isRotten) "🤢" else "+${fruit.type.tier.points}"
+                    )
+                }
+            }
+        } else if (matchOverReason == null) {
+            // Spectator banner while remaining opponents finish the match
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xDD183F42))
+                    .border(2.dp, Color(0xFFFF5252), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 18.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    text = "حجره شما پر شد! در انتظار پایان رقابت بقیه...",
+                    color = Color(0xFFFFCDD2),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
                 )
             }
         }
@@ -388,12 +613,12 @@ fun GameplayScreen(
                 val fadeAlpha = (1f - t).coerceIn(0f, 1f)
 
                 Text(
-                    text = "+${popup.points}",
-                    color = Color(0xFFFFEA00),
-                    fontSize = 22.sp,
+                    text = popup.label,
+                    color = popup.color,
+                    fontSize = 20.sp,
                     fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier
-                        .offset(x = screenWidth * popup.xFraction - 16.dp, y = screenHeight * floatY)
+                        .offset(x = screenWidth * popup.xFraction - 18.dp, y = screenHeight * floatY)
                         .alpha(fadeAlpha)
                 )
             }
@@ -425,39 +650,95 @@ fun GameplayScreen(
             }
         }
 
-        if (winnerText != null) {
+        // End-of-Match Full Podium (2 or 3 Players with Avatar, Title, Survivor Status & Score)
+        if (matchOverReason != null) {
             val projectedCredits = totalCredits + sessionCreditValue
             val oldLevel = ProgressionSystem.calculateLevel(totalCredits)
             val newLevel = ProgressionSystem.calculateLevel(projectedCredits)
             val newTitle = BazaarTitle.fromLevel(newLevel).getTitle(gender)
-            val totalFruitsCount = gatheredBasket.values.sum()
+
+            data class PodiumEntry(
+                val name: String,
+                val title: String,
+                val avatarAsset: String,
+                val score: Int,
+                val survived: Boolean
+            )
+
+            val allParticipants = buildList {
+                add(PodiumEntry(me.name, playerTitle, myAvatarRes, me.score, !meEliminated))
+                add(PodiumEntry(leftEnemy.name, "حجره‌دار بازار", "ic_avatar_1", leftEnemy.score, !leftEliminated))
+                if (!isTwoPlayerTest) {
+                    add(PodiumEntry(rightEnemy.name, "تاجر بازار", "ic_avatar_2", rightEnemy.score, !rightEliminated))
+                }
+            }.sortedWith(compareByDescending<PodiumEntry> { it.survived }.thenByDescending { it.score })
 
             Box(
-                modifier = Modifier.fillMaxSize().background(Color(0xDD000000)),
+                modifier = Modifier.fillMaxSize().background(Color(0xE6000000)),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
                     modifier = Modifier
-                        .padding(24.dp)
-                        .clip(RoundedCornerShape(20.dp))
+                        .fillMaxWidth(0.90f)
+                        .clip(RoundedCornerShape(22.dp))
                         .background(Color(0xFF144B4E))
-                        .padding(20.dp),
+                        .border(2.dp, Color(0xFFD99B52), RoundedCornerShape(22.dp))
+                        .padding(18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(winnerText, color = Color(0xFFFFD54F), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(10.dp))
-                    Text("امتیاز دست: ${me.score}", color = Color.White, fontSize = 16.sp)
-                    Text("میوه‌های جمع‌شده: $totalFruitsCount (سقف: ۱۰۰ اعتبار)", color = Color(0xFFB2DFDB), fontSize = 14.sp)
+                    Text(matchOverReason, color = Color(0xFFFFD54F), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(12.dp))
+
+                    allParticipants.forEachIndexed { idx, entry ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (idx == 0) Color(0x44FFD54F) else Color(0x33000000))
+                                .border(1.dp, if (idx == 0) Color(0xFFFFD54F) else Color(0x33FFFFFF), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "#${idx + 1}",
+                                color = if (idx == 0) Color(0xFFFFD54F) else Color.White,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 15.sp
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            AssetImage(name = entry.avatarAsset, modifier = Modifier.size(36.dp), fallbackLabel = "👤")
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(entry.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text(
+                                    text = "${entry.title} • ${if (entry.survived) "بازمانده 🏆" else "حذف‌شده"}",
+                                    color = if (entry.survived) Color(0xFF69F0AE) else Color(0xFFFF8A80),
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Text(
+                                text = "${entry.score} امتیاز",
+                                color = Color(0xFFFFE082),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                        }
+                    }
+
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = if (newLevel > oldLevel) "ارتقای سطح! سطح $oldLevel ← سطح $newLevel" else "سطح فعلی: $newLevel",
+                        text = if (newLevel > oldLevel) "ارتقای سطح! سطح $oldLevel ← سطح $newLevel ($newTitle)"
+                        else "مقام فعلی: $newTitle (سطح $newLevel)",
                         color = Color(0xFFFFD54F),
-                        fontSize = 18.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
-                    Text("مقام: $newTitle", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(18.dp))
-                    Button(onClick = { onSellFruitsAndExit(sessionCreditValue, me.score) }) {
+                    if (earnedMatchCoins > 0) {
+                        Text("چک‌های جمع‌شده: +$earnedMatchCoins سکه", color = Color(0xFF69F0AE), fontSize = 13.sp)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Button(onClick = { onSellFruitsAndExit(sessionCreditValue, earnedMatchCoins, me.score) }) {
                         Text("فروش میوه‌ها (+$sessionCreditValue اعتبار)")
                     }
                 }
@@ -470,23 +751,53 @@ fun GameplayScreen(
 fun PlayerHudCard(
     player: PlayerState,
     maxRottenCap: Int,
+    avatarAsset: String,
+    activeBoosterId: String,
     modifier: Modifier = Modifier,
     accent: Color,
     extraInfo: String = ""
 ) {
+    val activeBooster = remember(activeBoosterId) {
+        BoosterType.entries.find { it.id == activeBoosterId }
+    }
+
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .background(Color(0xCC123C3E))
             .padding(6.dp)
     ) {
-        Text(player.name, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(
-            text = if (extraInfo.isNotEmpty()) "امتیاز: ${player.score} • $extraInfo" else "امتیاز: ${player.score}",
-            color = Color.White,
-            fontSize = 11.sp,
-            maxLines = 1
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                AssetImage(name = avatarAsset, modifier = Modifier.size(26.dp), fallbackLabel = "👤")
+                if (activeBooster != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xAAFFD54F)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AssetImage(
+                            name = activeBooster.iconName,
+                            modifier = Modifier.size(14.dp),
+                            fallbackLabel = activeBooster.fallbackEmoji
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.width(5.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(player.name, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(
+                    text = if (extraInfo.isNotEmpty()) "${player.score} • $extraInfo" else "${player.score}",
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    maxLines = 1
+                )
+            }
+        }
         Spacer(Modifier.height(3.dp))
         LinearProgressIndicator(
             progress = { (player.rottenCapacity.toFloat() / maxRottenCap).coerceIn(0f, 1f) },

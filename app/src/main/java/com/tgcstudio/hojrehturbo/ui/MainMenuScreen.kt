@@ -49,9 +49,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import com.tgcstudio.hojrehturbo.game.BazaarTitle
-import com.tgcstudio.hojrehturbo.game.PlayerProfileData
-import com.tgcstudio.hojrehturbo.game.ProgressionSystem
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.tgcstudio.hojrehturbo.game.*
 import kotlinx.coroutines.delay
 
 fun sliceSpriteSheet(
@@ -82,7 +83,14 @@ fun MainMenuScreen(
     serverHost: String,
     onServerHostChanged: (String) -> Unit,
     profile: PlayerProfileData,
-    onToggleGender: () -> Unit,
+    economy: GameEconomyState,
+    maxAllowedBoosterLevel: Int,
+    onWatchAdReward: () -> Unit,
+    onClaimDailyBonus: () -> Unit,
+    onBuyCoinBundle: (CoinBundle) -> Unit,
+    onUpgradeOrBuyBooster: (BoosterType) -> Unit,
+    onUpdateAudioSettings: (Boolean, Float, Boolean, Float, Boolean) -> Unit,
+    onUpdateProfileAppearance: (String, Int, Boolean) -> Unit,
     onPlayOnline: () -> Unit,
     onHostLocalWifi: () -> Unit,
     onJoinLocalWifi: (String) -> Unit,
@@ -97,7 +105,7 @@ fun MainMenuScreen(
     val progressFraction = (levelProgress.toFloat() / levelTarget).coerceIn(0f, 1f)
 
     var selectedMode by remember { mutableStateOf(0) }
-    var showServerDialog by remember { mutableStateOf(false) }
+    var activeModal by remember { mutableStateOf<String?>(null) }
     var showLocalWifiDialog by remember { mutableStateOf(false) }
     var showBluetoothDialog by remember { mutableStateOf(false) }
 
@@ -107,19 +115,64 @@ fun MainMenuScreen(
     var isScanningBt by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val bluetoothAdapter = remember {
         val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
         bm?.adapter
     }
 
-    // Launcher to make Host phone discoverable (SHAREit style) before opening RFCOMM server
     val btDiscoverableLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
         onHostBluetooth(bluetoothAdapter)
     }
 
-    // Active Bluetooth Radar Discovery Receiver (discovers un-paired nearby phones in real time)
+    // Lifecycle-aware Background Music (stops immediately when leaving app / locking screen!)
+    val mediaPlayer = remember {
+        val bgmId = context.resources.getIdentifier("bgm_main_menu", "raw", context.packageName)
+        if (bgmId != 0) {
+            MediaPlayer.create(context, bgmId)?.apply { isLooping = true }
+        } else null
+    }
+
+    LaunchedEffect(economy.musicEnabled, economy.musicVolume) {
+        mediaPlayer?.let { mp ->
+            val vol = if (economy.musicEnabled) economy.musicVolume else 0f
+            mp.setVolume(vol, vol)
+            if (economy.musicEnabled && !mp.isPlaying) {
+                try { mp.start() } catch (_: Exception) {}
+            } else if (!economy.musicEnabled && mp.isPlaying) {
+                try { mp.pause() } catch (_: Exception) {}
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, mediaPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    try { if (mediaPlayer?.isPlaying == true) mediaPlayer.pause() } catch (_: Exception) {}
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    try {
+                        if (economy.musicEnabled && mediaPlayer != null && !mediaPlayer.isPlaying) {
+                            mediaPlayer.start()
+                        }
+                    } catch (_: Exception) {}
+                }
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            try {
+                mediaPlayer?.stop()
+                mediaPlayer?.release()
+            } catch (_: Exception) {}
+        }
+    }
+
     DisposableEffect(showBluetoothDialog) {
         if (!showBluetoothDialog || bluetoothAdapter == null) {
             onDispose {}
@@ -141,9 +194,7 @@ fun MainMenuScreen(
                                 discoveredDevices = discoveredDevices + dev
                             }
                         }
-                        BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
-                            isScanningBt = false
-                        }
+                        BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> isScanningBt = false
                     }
                 }
             }
@@ -172,24 +223,6 @@ fun MainMenuScreen(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         showBluetoothDialog = true
-    }
-
-    DisposableEffect(Unit) {
-        val bgmId = context.resources.getIdentifier("bgm_main_menu", "raw", context.packageName)
-        val player = if (bgmId != 0) {
-            MediaPlayer.create(context, bgmId)?.apply {
-                isLooping = true
-                setVolume(0.65f, 0.65f)
-                start()
-            }
-        } else null
-
-        onDispose {
-            try {
-                player?.stop()
-                player?.release()
-            } catch (_: Exception) {}
-        }
     }
 
     val walkFrames = remember {
@@ -246,6 +279,8 @@ fun MainMenuScreen(
         listOf(Color(0xF5183F42), Color(0xF50C2325))
     )
 
+    val avatarAssetName = if (economy.avatarIndex == 0) "ic_avatar_default" else "ic_avatar_${economy.avatarIndex}"
+
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF2B1B12))) {
         AssetImage(name = "bg_main_menu", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
 
@@ -261,12 +296,10 @@ fun MainMenuScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TransparentHudIcon("ic_ads", "تبلیغ", size = 66.dp)
-                    TransparentHudIcon("ic_ranking", "رتبه", size = 66.dp)
-                    TransparentHudIcon("ic_settings", "تنظیمات", size = 66.dp) {
-                        showServerDialog = true
-                    }
-                    TransparentHudIcon("ic_info", "راهنما", size = 66.dp)
+                    TransparentHudIcon("ic_ads", "تبلیغ", size = 66.dp) { activeModal = "ads" }
+                    TransparentHudIcon("ic_ranking", "رتبه", size = 66.dp) { activeModal = "ranking" }
+                    TransparentHudIcon("ic_settings", "تنظیمات", size = 66.dp) { activeModal = "settings" }
+                    TransparentHudIcon("ic_info", "راهنما", size = 66.dp) { activeModal = "info" }
                 }
 
                 Spacer(Modifier.height(6.dp))
@@ -277,8 +310,8 @@ fun MainMenuScreen(
                     verticalAlignment = Alignment.Top
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TransparentHudIcon("ic_ledger", "دفترکل", size = 62.dp)
-                        TransparentHudIcon("ic_shop", "فروشگاه", size = 62.dp)
+                        TransparentHudIcon("ic_ledger", "دفترکل", size = 62.dp) { activeModal = "ledger" }
+                        TransparentHudIcon("ic_shop", "فروشگاه", size = 62.dp) { activeModal = "shop" }
                     }
 
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -302,7 +335,7 @@ fun MainMenuScreen(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(Color(0xCC183F42))
                                     .border(1.dp, Color(0xFFD99B52), RoundedCornerShape(8.dp))
-                                    .clickable { showServerDialog = true }
+                                    .clickable { activeModal = "settings" }
                                     .padding(horizontal = 8.dp, vertical = 2.dp)
                             ) {
                                 Text("IP: $serverHost", color = Color(0xFFFFE0B2), fontSize = 10.sp)
@@ -311,8 +344,8 @@ fun MainMenuScreen(
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TransparentHudIcon("ic_loan", "وام بازار", size = 62.dp)
-                        TransparentHudIcon("ic_old_about", "درباره ما", size = 62.dp)
+                        TransparentHudIcon("ic_loan", "وام بازار", size = 62.dp) { activeModal = "loan" }
+                        TransparentHudIcon("ic_old_about", "درباره ما", size = 62.dp) { activeModal = "about" }
                     }
                 }
             }
@@ -438,7 +471,6 @@ fun MainMenuScreen(
                             )
                         }
                         walkFrames.isNotEmpty() -> {
-                            // First frame of walkFrames is Shagerd's standing idle pose
                             val frameBitmap = if (isWalkingIn) {
                                 walkFrames[currentFrameIdx % walkFrames.size]
                             } else {
@@ -469,8 +501,8 @@ fun MainMenuScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TransparentHudIcon("ic_daily_bonus", "جایزه", size = 86.dp)
-                        TransparentHudIcon("ic_boosters", "تقویت", size = 86.dp)
+                        TransparentHudIcon("ic_daily_bonus", "جایزه", size = 86.dp) { activeModal = "daily_bonus" }
+                        TransparentHudIcon("ic_boosters", "تقویت", size = 86.dp) { activeModal = "boosters" }
                     }
                 }
 
@@ -480,13 +512,18 @@ fun MainMenuScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AssetImage(
-                        name = "ic_avatar_default",
+                    Box(
                         modifier = Modifier
                             .size(66.dp)
-                            .clickable { onToggleGender() },
-                        fallbackLabel = "👤"
-                    )
+                            .clickable { activeModal = "avatar" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AssetImage(
+                            name = avatarAssetName,
+                            modifier = Modifier.fillMaxSize(),
+                            fallbackLabel = "👤"
+                        )
+                    }
 
                     Spacer(Modifier.width(8.dp))
 
@@ -499,7 +536,7 @@ fun MainMenuScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "$bazaarTitle • ${profile.username}",
+                                text = "$bazaarTitle • ${economy.displayName}",
                                 color = Color(0xFFF3C68F),
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
@@ -549,12 +586,15 @@ fun MainMenuScreen(
 
                             Spacer(Modifier.width(10.dp))
 
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable { activeModal = "shop" }
+                            ) {
                                 AssetImage("ic_coin_pouch", modifier = Modifier.size(26.dp), fallbackLabel = "🪙")
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = "${profile.totalCredits}",
-                                    color = Color(0xFFF3C68F),
+                                    text = "${economy.coins}",
+                                    color = Color(0xFFFFD54F),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp
                                 )
@@ -565,37 +605,386 @@ fun MainMenuScreen(
             }
         }
 
-        if (showServerDialog) {
-            BazaarModalDialog(
-                title = "تنظیم سرور آنلاین",
-                subtitle = "آدرس IP و پورت سرور مرکزی را وارد کنید",
-                onDismiss = { showServerDialog = false }
-            ) {
-                OutlinedTextField(
-                    value = tempHostInput,
-                    onValueChange = { tempHostInput = it },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("مثال: 10.226.198.90:3000", color = Color(0xFFB2DFDB)) },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = Color(0xFFD99B52),
-                        unfocusedBorderColor = Color(0xFF4DB6AC)
+        // ==================== ALL FEATURE MODALS ====================
+        when (activeModal) {
+            "ads" -> {
+                val remaining = (10 - economy.adsWatchedToday).coerceAtLeast(0)
+                BazaarModalDialog(
+                    title = "تماشای تبلیغ و دریافت سکه",
+                    subtitle = "روزانه تا ۱۰ تبلیغ تماشا کنید و هر بار ۱۰ سکه بگیرید",
+                    onDismiss = { activeModal = null }
+                ) {
+                    Text(
+                        text = "باقی‌مانده امروز: $remaining از ۱۰",
+                        color = Color(0xFFFFE082),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
                     )
-                )
-                Spacer(Modifier.height(14.dp))
-                BazaarActionButton(
-                    text = "ذخیره آدرس سرور",
-                    isPrimary = true,
-                    onClick = {
-                        onServerHostChanged(tempHostInput.trim())
-                        showServerDialog = false
+                    Spacer(Modifier.height(12.dp))
+                    BazaarActionButton(
+                        text = if (remaining > 0) "تماشای ویدیو (+۱۰ سکه)" else "سقف تبلیغ امروز تمام شد",
+                        isPrimary = true,
+                        enabled = remaining > 0,
+                        onClick = { onWatchAdReward() }
+                    )
+                }
+            }
+
+            "settings" -> {
+                var mOn by remember { mutableStateOf(economy.musicEnabled) }
+                var mVol by remember { mutableStateOf(economy.musicVolume) }
+                var sOn by remember { mutableStateOf(economy.sfxEnabled) }
+                var sVol by remember { mutableStateOf(economy.sfxVolume) }
+                var vib by remember { mutableStateOf(economy.vibrationEnabled) }
+
+                BazaarModalDialog(
+                    title = "تنظیمات صدا و بازی",
+                    subtitle = "کنترل موسیقی، افکت‌های صوتی و سرور",
+                    onDismiss = { activeModal = null }
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("موسیقی متن", color = Color.White, fontWeight = FontWeight.Bold)
+                        Switch(checked = mOn, onCheckedChange = { mOn = it })
                     }
-                )
+                    Slider(value = mVol, onValueChange = { mVol = it }, enabled = mOn)
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("افکت‌های صوتی (SFX)", color = Color.White, fontWeight = FontWeight.Bold)
+                        Switch(checked = sOn, onCheckedChange = { sOn = it })
+                    }
+                    Slider(value = sVol, onValueChange = { sVol = it }, enabled = sOn)
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("لرزش هنگام برخورد میوه گندیده", color = Color.White, fontSize = 13.sp)
+                        Switch(checked = vib, onCheckedChange = { vib = it })
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = tempHostInput,
+                        onValueChange = { tempHostInput = it },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("آدرس سرور آنلاین (IP:Port)", color = Color(0xFFB2DFDB)) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color(0xFFD99B52),
+                            unfocusedBorderColor = Color(0xFF4DB6AC)
+                        )
+                    )
+
+                    Spacer(Modifier.height(14.dp))
+                    BazaarActionButton(
+                        text = "ذخیره تنظیمات",
+                        isPrimary = true,
+                        onClick = {
+                            onUpdateAudioSettings(mOn, mVol, sOn, sVol, vib)
+                            onServerHostChanged(tempHostInput.trim())
+                            activeModal = null
+                        }
+                    )
+                }
+            }
+
+            "daily_bonus" -> {
+                BazaarModalDialog(
+                    title = "جایزه حضور روزانه",
+                    subtitle = "هر روز متوالی وارد شوید و ۵ سکه بیشتر بگیرید!",
+                    onDismiss = { activeModal = null }
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        (1..7).forEach { day ->
+                            val reward = day * 5
+                            val isCurrent = day == economy.streakDay
+                            val isPast = day < economy.streakDay
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isCurrent) Color(0x55D99B52) else Color(0x440A1D1F))
+                                    .border(
+                                        1.dp,
+                                        if (isCurrent) Color(0xFFFFD54F) else Color(0x33FFFFFF),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "روز $day ${if (isPast) "✓" else if (isCurrent) "★" else ""}",
+                                    color = if (isCurrent) Color(0xFFFFE082) else Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                                Text(
+                                    text = "+$reward سکه",
+                                    color = Color(0xFF69F0AE),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    val todayReward = economy.streakDay * 5
+                    BazaarActionButton(
+                        text = if (economy.dailyBonusClaimedToday) "جایزه امروز دریافت شد ✓" else "دریافت $todayReward سکه امروز",
+                        isPrimary = true,
+                        enabled = !economy.dailyBonusClaimedToday,
+                        onClick = { onClaimDailyBonus() }
+                    )
+                }
+            }
+
+            "boosters" -> {
+                BazaarModalDialog(
+                    title = "تقویت‌کننده‌های حجره (Boosters)",
+                    subtitle = "سقف ارتقا بر اساس مقام فعلی ($bazaarTitle): سطح $maxAllowedBoosterLevel از ۱۰",
+                    onDismiss = { activeModal = null }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 340.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        BoosterType.entries.forEach { b ->
+                            val curLvl = economy.boosterLevels[b] ?: 0
+                            val levelLocked = level < b.minPlayerLevel
+                            val titleLocked = curLvl >= maxAllowedBoosterLevel && curLvl < 10
+                            val cost = b.upgradeCostFromLevel(curLvl)
+                            val curDur = if (curLvl > 0) "${b.durationForLevel(curLvl)} ثانیه" else "قفل"
+                            val nextDur = if (curLvl < 10) "${b.durationForLevel(curLvl + 1)} ثانیه" else "حداکثر"
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xAA0E2C2F))
+                                    .border(1.dp, Color(0xFFD99B52), RoundedCornerShape(12.dp))
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AssetImage(
+                                    name = b.iconName,
+                                    modifier = Modifier.size(44.dp),
+                                    fallbackLabel = b.fallbackEmoji
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${b.titleFa} (سطح $curLvl/۱۰)",
+                                        color = Color(0xFFFFE082),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
+                                    Text(text = b.descFa, color = Color(0xFFE0F2F1), fontSize = 11.sp)
+                                    Text(
+                                        text = "مدت: $curDur ← $nextDur",
+                                        color = Color(0xFF80CBC4),
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                val canBuy = !levelLocked && !titleLocked && curLvl < 10 && economy.coins >= cost
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (canBuy) Color(0xFFD99B52) else Color(0xFF37474F))
+                                        .then(if (canBuy) Modifier.clickable { onUpgradeOrBuyBooster(b) } else Modifier)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = when {
+                                            levelLocked -> "سطح ${b.minPlayerLevel}+"
+                                            curLvl >= 10 -> "تکمیل"
+                                            titleLocked -> "ارتقای مقام"
+                                            curLvl == 0 -> "باز کردن\n$cost سکه"
+                                            else -> "ارتقا\n$cost سکه"
+                                        },
+                                        color = if (canBuy) Color(0xFF1B1B1B) else Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            "shop" -> {
+                BazaarModalDialog(
+                    title = "فروشگاه سکه بازار",
+                    subtitle = "موجودی فعلی شما: ${economy.coins} سکه",
+                    onDismiss = { activeModal = null }
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        COIN_SHOP_BUNDLES.forEach { bundle ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xAA0E2C2F))
+                                    .border(1.5.dp, Color(0xFFD99B52), RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    AssetImage("ic_coin_pouch", modifier = Modifier.size(28.dp), fallbackLabel = "🪙")
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "${bundle.coins} سکه",
+                                        color = Color(0xFFFFE082),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF26A69A))
+                                        .clickable { onBuyCoinBundle(bundle) }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = bundle.priceTomansLabel,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            "info" -> {
+                BazaarModalDialog(
+                    title = "راهنمای بازی حجره توربو",
+                    subtitle = "چطور حجره‌دار برتر بازار شویم؟",
+                    onDismiss = { activeModal = null }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("۱. جمع‌آوری میوه‌های سالم: روی میوه‌های تازه ضربه بزنید تا امتیاز و اعتبار سبد شما بالا برود.", color = Color.White, fontSize = 13.sp)
+                        Text("۲. پرتاب میوه‌های گندیده: میوه‌های گندیده را به سمت چپ یا راست بکشید (Swipe) تا به حجره حریفان پرتاب شوند!", color = Color(0xFFFFCC80), fontSize = 13.sp)
+                        Text("۳. آخرین بازمانده برنده است: اگر کف حجره حریفی پر از میوه گندیده شود حذف می‌شود و رقابت تا آخرین نفر ادامه دارد.", color = Color(0xFF80CBC4), fontSize = 13.sp)
+                        Text("۴. بوسترها و ارتقا: از پایین صفحه در حین بازی بوسترهای فعال را بزنید و با سکه‌هایتان آن‌ها را ارتقا دهید.", color = Color(0xFFE0F2F1), fontSize = 13.sp)
+                    }
+                }
+            }
+
+            "about" -> {
+                BazaarModalDialog(
+                    title = "درباره ما • استودیو TGC",
+                    subtitle = "The Gaming Couple Studio",
+                    onDismiss = { activeModal = null }
+                ) {
+                    Text(
+                        text = "به زودی...\nدر حال آماده‌سازی بخش معرفی تیم سازنده و داستان بازارچه حجره توربو هستیم!",
+                        color = Color(0xFFFFE0B2),
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            "avatar" -> {
+                var nameInput by remember { mutableStateOf(economy.displayName) }
+                var pickedAvatar by remember { mutableStateOf(economy.avatarIndex) }
+                var isFemale by remember { mutableStateOf(profile.gender == PlayerGender.FEMALE) }
+
+                BazaarModalDialog(
+                    title = "ویرایش پروفایل حجره‌دار",
+                    subtitle = "نام کاربری ثابت: ${profile.username}",
+                    onDismiss = { activeModal = null }
+                ) {
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { if (it.length <= 18) nameInput = it },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("نام نمایشی شما در بازی", color = Color(0xFFB2DFDB)) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color(0xFFD99B52),
+                            unfocusedBorderColor = Color(0xFF4DB6AC)
+                        )
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("عنوان لقب:", color = Color.White, fontSize = 13.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ModePill("آقا", !isFemale) { isFemale = false }
+                            ModePill("بانو", isFemale) { isFemale = true }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text("انتخاب تصویر پروفایل:", color = Color(0xFFE6C8A0), fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        (0..3).forEach { idx ->
+                            val icon = if (idx == 0) "ic_avatar_default" else "ic_avatar_$idx"
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x660A1D1F))
+                                    .border(
+                                        2.dp,
+                                        if (pickedAvatar == idx) Color(0xFFFFD54F) else Color(0x44FFFFFF),
+                                        CircleShape
+                                    )
+                                    .clickable { pickedAvatar = idx }
+                                    .padding(4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AssetImage(name = icon, modifier = Modifier.fillMaxSize(), fallbackLabel = "👤${idx + 1}")
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    BazaarActionButton(
+                        text = "ذخیره تغییرات پروفایل",
+                        isPrimary = true,
+                        onClick = {
+                            onUpdateProfileAppearance(nameInput, pickedAvatar, isFemale)
+                            activeModal = null
+                        }
+                    )
+                }
+            }
+
+            "ranking", "ledger", "loan" -> {
+                BazaarModalDialog(
+                    title = "بخش ویژه بازار",
+                    subtitle = "به زودی فعال می‌شود",
+                    onDismiss = { activeModal = null }
+                ) {
+                    Text(
+                        text = "به زودی این بخش در به‌روزرسانی بعدی بازارچه باز خواهد شد!",
+                        color = Color(0xFFFFE0B2),
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         }
 
+        // Local Wi-Fi 4-Digit PIN Modal
         if (showLocalWifiDialog) {
             BazaarModalDialog(
                 title = "رقابت محلی روی وای‌فای",
@@ -653,7 +1042,7 @@ fun MainMenuScreen(
             }
         }
 
-        // SHAREit-Style Bluetooth Radar Scanner Modal (No Settings Pairing Required)
+        // SHAREit-Style Bluetooth Radar Scanner Modal
         if (showBluetoothDialog) {
             val radarAnim = rememberInfiniteTransition(label = "radar")
             val pulseScale by radarAnim.animateFloat(
@@ -689,7 +1078,6 @@ fun MainMenuScreen(
 
                 Spacer(Modifier.height(14.dp))
 
-                // Animated Radar Sweep Circle
                 Box(
                     modifier = Modifier
                         .size(84.dp)
@@ -712,10 +1100,7 @@ fun MainMenuScreen(
                             radius = (size.minDimension / 2f) * pulseScale,
                             style = Stroke(width = 3f)
                         )
-                        drawCircle(
-                            color = Color(0xFFD99B52),
-                            radius = 8f
-                        )
+                        drawCircle(color = Color(0xFFD99B52), radius = 8f)
                     }
                 }
 
@@ -775,11 +1160,7 @@ fun MainMenuScreen(
                                         fontSize = 13.sp,
                                         maxLines = 1
                                     )
-                                    Text(
-                                        text = dev.address,
-                                        color = Color(0xFF80CBC4),
-                                        fontSize = 10.sp
-                                    )
+                                    Text(text = dev.address, color = Color(0xFF80CBC4), fontSize = 10.sp)
                                 }
                                 Text(
                                     text = "ورود به بازی ←",
@@ -823,7 +1204,7 @@ private fun BazaarModalDialog(
             Text(
                 text = title,
                 color = Color(0xFFFFE082),
-                fontSize = 19.sp,
+                fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center
             )
@@ -834,7 +1215,7 @@ private fun BazaarModalDialog(
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
             content()
 

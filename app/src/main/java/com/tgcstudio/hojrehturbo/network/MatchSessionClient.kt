@@ -28,7 +28,7 @@ import kotlin.concurrent.thread
 import kotlin.random.Random
 
 interface MatchTransport {
-    fun sendScoreUpdate(score: Int, rotten: Int)
+    fun sendScoreUpdate(score: Int, rotten: Int, activeBoosterId: String = "")
     fun sendThrowRotten(targetIndex: Int)
     fun close()
 }
@@ -36,7 +36,7 @@ interface MatchTransport {
 class HaioClient(
     hostAndPort: String = "10.226.198.90:3000",
     private val onMatchFound: (isBotMatch: Boolean, roomId: String) -> Unit,
-    private val onOpponentEvent: (enemyIndex: Int, score: Int, rotten: Int) -> Unit,
+    private val onOpponentEvent: (enemyIndex: Int, score: Int, rotten: Int, activeBoosterId: String) -> Unit,
     private val onReceiveRotten: () -> Unit,
     private val onStatusChanged: (String) -> Unit = {}
 ) : MatchTransport {
@@ -80,7 +80,8 @@ class HaioClient(
                         val idx = msg.optInt("enemyIndex", 0)
                         val score = msg.optInt("score", 0)
                         val rotten = msg.optInt("rotten", 0)
-                        mainHandler.post { onOpponentEvent(idx, score, rotten) }
+                        val booster = msg.optString("booster", "")
+                        mainHandler.post { onOpponentEvent(idx, score, rotten, booster) }
                     }
                     "ATTACK_ROTTEN" -> mainHandler.post { onReceiveRotten() }
                 }
@@ -92,11 +93,12 @@ class HaioClient(
         })
     }
 
-    override fun sendScoreUpdate(score: Int, rotten: Int) {
+    override fun sendScoreUpdate(score: Int, rotten: Int, activeBoosterId: String) {
         val payload = JSONObject().apply {
             put("type", "STATE_UPDATE")
             put("score", score)
             put("rotten", rotten)
+            put("booster", activeBoosterId)
         }
         webSocket?.send(payload.toString())
     }
@@ -115,13 +117,9 @@ class HaioClient(
     }
 }
 
-/**
- * Direct Phone-to-Phone Local Wi-Fi (4-Digit PIN UDP Discovery + TCP)
- * & Classic Bluetooth Insecure RFCOMM (No Manual Pairing Required)
- */
 class DirectPeerTransport(
     private val onMatchFound: (isBotMatch: Boolean, roomId: String) -> Unit,
-    private val onOpponentEvent: (enemyIndex: Int, score: Int, rotten: Int) -> Unit,
+    private val onOpponentEvent: (enemyIndex: Int, score: Int, rotten: Int, activeBoosterId: String) -> Unit,
     private val onReceiveRotten: () -> Unit,
     private val onStatusChanged: (String) -> Unit
 ) : MatchTransport {
@@ -150,7 +148,6 @@ class DirectPeerTransport(
                     onStatusChanged("کد اتاق شما:  $pin\nدوست شما این کد ۴ رقمی را وارد کند...")
                 }
 
-                // Listen for UDP PIN lookup broadcasts from friends on the same Wi-Fi
                 thread(isDaemon = true) {
                     try {
                         udpSocket = DatagramSocket(UDP_DISCOVERY_PORT).apply { broadcast = true }
@@ -233,13 +230,12 @@ class DirectPeerTransport(
         }
         thread(isDaemon = true) {
             try {
-                // Insecure RFCOMM allows instant friend connection without Android PIN pairing dialog
                 btServer = adapter.listenUsingInsecureRfcommWithServiceRecord("HojrehTurboBT", BT_SERVICE_UUID)
-                mainHandler.post { onStatusChanged("اتاق بلوتوث آماده است!\nدوست شما دکمه اسکن بلوتوث را بزند...") }
+                mainHandler.post { onStatusChanged("اتاق بلوتوث آماده است!\nدوست شما روی نام گوشی شما در رادار ضربه بزند...") }
                 val sock = btServer!!.accept()
                 btSocket = sock
                 btServer?.close()
-                writer = PrintWriter(sock.getOutputStream(), true)
+                writer = PrintWriter(sock.outputStream, true)
                 mainHandler.post { onMatchFound(true, "bt_room") }
                 listenLines(BufferedReader(InputStreamReader(sock.inputStream)))
             } catch (e: Exception) {
@@ -257,7 +253,7 @@ class DirectPeerTransport(
                 val sock = device.createInsecureRfcommSocketToServiceRecord(BT_SERVICE_UUID)
                 sock.connect()
                 btSocket = sock
-                writer = PrintWriter(sock.getOutputStream(), true)
+                writer = PrintWriter(sock.outputStream, true)
                 mainHandler.post { onMatchFound(true, "bt_room") }
                 listenLines(BufferedReader(InputStreamReader(sock.inputStream)))
             } catch (e: Exception) {
@@ -275,7 +271,8 @@ class DirectPeerTransport(
                     "STATE_UPDATE" -> {
                         val score = msg.optInt("score", 0)
                         val rotten = msg.optInt("rotten", 0)
-                        mainHandler.post { onOpponentEvent(0, score, rotten) }
+                        val booster = msg.optString("booster", "")
+                        mainHandler.post { onOpponentEvent(0, score, rotten, booster) }
                     }
                     "THROW_ROTTEN" -> mainHandler.post { onReceiveRotten() }
                 }
@@ -283,12 +280,13 @@ class DirectPeerTransport(
         } catch (_: Exception) {}
     }
 
-    override fun sendScoreUpdate(score: Int, rotten: Int) {
+    override fun sendScoreUpdate(score: Int, rotten: Int, activeBoosterId: String) {
         thread(isDaemon = true) {
             val json = JSONObject().apply {
                 put("type", "STATE_UPDATE")
                 put("score", score)
                 put("rotten", rotten)
+                put("booster", activeBoosterId)
             }
             writer?.println(json.toString())
         }
