@@ -75,14 +75,16 @@ enum class BoosterType(
 data class CoinBundle(
     val sku: String,
     val coins: Int,
-    val priceTomansLabel: String
+    val priceTomansLabel: String,
+    val iconName: String,
+    val badgeFa: String = ""
 )
 
 val COIN_SHOP_BUNDLES = listOf(
-    CoinBundle("coins_200", 200, "۵۰,۰۰۰ تومان"),
-    CoinBundle("coins_1000", 1000, "۱۰۰,۰۰۰ تومان"),
-    CoinBundle("coins_10000", 10000, "۵۰۰,۰۰۰ تومان"),
-    CoinBundle("coins_100000", 100000, "۱,۰۰۰,۰۰۰ تومان")
+    CoinBundle("coins_200", 200, "۵۰,۰۰۰ تومان", "bundle_1", "شروع سریع"),
+    CoinBundle("coins_1000", 1000, "۱۰۰,۰۰۰ تومان", "bundle_2", "پرفروش‌ترین ★"),
+    CoinBundle("coins_10000", 10000, "۵۰۰,۰۰۰ تومان", "bundle_3", "کیسه حجره‌دار"),
+    CoinBundle("coins_100000", 100000, "۱,۰۰۰,۰۰۰ تومان", "bundle_4", "گنج تاجر 👑")
 )
 
 data class GameEconomyState(

@@ -688,48 +688,136 @@ fun MainMenuScreen(
             }
 
             "daily_bonus" -> {
+                val pulseAnim = rememberInfiniteTransition(label = "bonus_pulse")
+                val glowAlpha by pulseAnim.animateFloat(
+                    initialValue = 0.45f,
+                    targetValue = 1.0f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(900, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "glow"
+                )
+
                 BazaarModalDialog(
-                    title = "جایزه حضور روزانه",
-                    subtitle = "هر روز متوالی وارد شوید و ۵ سکه بیشتر بگیرید!",
+                    title = "✨ صندوقچه عیدی روزانه ✨",
+                    subtitle = "زنجیره حضور: روز ${economy.streakDay} از ۷ — هر روز ۵ سکه بیشتر!",
                     onDismiss = { activeModal = null }
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        (1..7).forEach { day ->
-                            val reward = day * 5
-                            val isCurrent = day == economy.streakDay
-                            val isPast = day < economy.streakDay
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(listOf(1, 2, 3), listOf(4, 5, 6)).forEach { rowDays ->
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isCurrent) Color(0x55D99B52) else Color(0x440A1D1F))
-                                    .border(
-                                        1.dp,
-                                        if (isCurrent) Color(0xFFFFD54F) else Color(0x33FFFFFF),
-                                        RoundedCornerShape(10.dp)
-                                    )
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    text = "روز $day ${if (isPast) "✓" else if (isCurrent) "★" else ""}",
-                                    color = if (isCurrent) Color(0xFFFFE082) else Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
-                                Text(
-                                    text = "+$reward سکه",
-                                    color = Color(0xFF69F0AE),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
+                                rowDays.forEach { day ->
+                                    val reward = day * 5
+                                    val isCurrent = day == economy.streakDay
+                                    val isClaimed = day < economy.streakDay || (isCurrent && economy.dailyBonusClaimedToday)
+                                    val cardBg = when {
+                                        isCurrent && !economy.dailyBonusClaimedToday -> Brush.verticalGradient(
+                                            listOf(Color(0xFF8C5327), Color(0xFF4A2810))
+                                        )
+                                        isClaimed -> Brush.verticalGradient(
+                                            listOf(Color(0xFF0E3B3E), Color(0xFF082224))
+                                        )
+                                        else -> Brush.verticalGradient(
+                                            listOf(Color(0xAA163D40), Color(0xAA0C2426))
+                                        )
+                                    }
+                                    val borderColor = when {
+                                        isCurrent && !economy.dailyBonusClaimedToday -> Color(0xFFFFD54F).copy(alpha = glowAlpha)
+                                        isClaimed -> Color(0xFF4DB6AC)
+                                        else -> Color(0x55D99B52)
+                                    }
+
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(cardBg)
+                                            .border(if (isCurrent) 2.dp else 1.dp, borderColor, RoundedCornerShape(14.dp))
+                                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = if (isCurrent) "امروز" else "روز $day",
+                                            color = if (isCurrent) Color(0xFFFFE082) else Color(0xFFB2DFDB),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        AssetImage(
+                                            name = if (isClaimed) "ic_bonus_chest_open" else "ic_bonus_chest_closed",
+                                            modifier = Modifier.size(36.dp),
+                                            fallbackLabel = if (isClaimed) "✅" else "🎁"
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = if (isClaimed) "گرفتی!" else "+$reward سکه",
+                                            color = if (isClaimed) Color(0xFF80CBC4) else Color(0xFF69F0AE),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
                             }
                         }
+
+                        val day7Current = economy.streakDay == 7
+                        val day7Claimed = day7Current && economy.dailyBonusClaimedToday
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color(0xFF5C3314), Color(0xFF9C5D25), Color(0xFF5C3314))
+                                    )
+                                )
+                                .border(
+                                    2.dp,
+                                    if (day7Current && !day7Claimed) Color(0xFFFFEA00).copy(alpha = glowAlpha) else Color(0xFFE5AA5E),
+                                    RoundedCornerShape(16.dp)
+                                )
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                AssetImage(
+                                    name = if (day7Claimed) "ic_bonus_chest_open" else "ic_bonus_chest_closed",
+                                    modifier = Modifier.size(44.dp),
+                                    fallbackLabel = "👑"
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = "روز ۷ • گنجینه بزرگ بازار",
+                                        color = Color(0xFFFFE082),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 13.sp
+                                    )
+                                    Text(
+                                        text = "پاداش ویژه هفتمین روز متوالی",
+                                        color = Color(0xFFFFECB3),
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (day7Claimed) "✓" else "+۳۵ سکه",
+                                color = Color(0xFF69F0AE),
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 15.sp
+                            )
+                        }
                     }
-                    Spacer(Modifier.height(12.dp))
+
+                    Spacer(Modifier.height(14.dp))
                     val todayReward = economy.streakDay * 5
                     BazaarActionButton(
-                        text = if (economy.dailyBonusClaimedToday) "جایزه امروز دریافت شد ✓" else "دریافت $todayReward سکه امروز",
+                        text = if (economy.dailyBonusClaimedToday) "عیدی امروز دریافت شد ✓" else "باز کردن صندوقچه (+$todayReward سکه)",
                         isPrimary = true,
                         enabled = !economy.dailyBonusClaimedToday,
                         onClick = { onClaimDailyBonus() }
@@ -819,45 +907,114 @@ fun MainMenuScreen(
 
             "shop" -> {
                 BazaarModalDialog(
-                    title = "فروشگاه سکه بازار",
-                    subtitle = "موجودی فعلی شما: ${economy.coins} سکه",
+                    title = "🏛️ سرای سکه و صرافی بازار 🏛️",
+                    subtitle = "کیسه فعلی شما: ${economy.coins} سکه طلا",
                     onDismiss = { activeModal = null }
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        COIN_SHOP_BUNDLES.forEach { bundle ->
+                    AssetImage(
+                        name = "bg_shop_banner",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 76.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                        contentScale = ContentScale.Crop
+                    )
+                    Spacer(Modifier.height(8.dp))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        COIN_SHOP_BUNDLES.chunked(2).forEach { rowBundles ->
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xAA0E2C2F))
-                                    .border(1.5.dp, Color(0xFFD99B52), RoundedCornerShape(12.dp))
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    AssetImage("ic_coin_pouch", modifier = Modifier.size(28.dp), fallbackLabel = "🪙")
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = "${bundle.coins} سکه",
-                                        color = Color(0xFFFFE082),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(Color(0xFF26A69A))
-                                        .clickable { onBuyCoinBundle(bundle) }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        text = bundle.priceTomansLabel,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp
-                                    )
+                                rowBundles.forEach { bundle ->
+                                    val isFeatured = bundle.sku == "coins_1000" || bundle.sku == "coins_100000"
+                                    val stallBg = if (isFeatured) {
+                                        Brush.verticalGradient(listOf(Color(0xFF3E2714), Color(0xFF163D40), Color(0xFF0C2325)))
+                                    } else {
+                                        Brush.verticalGradient(listOf(Color(0xFF1C4A4E), Color(0xFF0E282A)))
+                                    }
+
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 14.dp, bottomEnd = 14.dp))
+                                            .background(stallBg)
+                                            .border(
+                                                if (isFeatured) 2.dp else 1.5.dp,
+                                                if (isFeatured) Color(0xFFFFD54F) else Color(0xFFD99B52),
+                                                RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 14.dp, bottomEnd = 14.dp)
+                                            )
+                                            .clickable { onBuyCoinBundle(bundle) }
+                                            .padding(10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (isFeatured) Color(0xFFD99B52) else Color(0x660A1D1F))
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = bundle.badgeFa,
+                                                color = if (isFeatured) Color(0xFF1B120B) else Color(0xFFFFE0B2),
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+
+                                        Spacer(Modifier.height(6.dp))
+
+                                        Box(
+                                            modifier = Modifier
+                                                .size(86.dp)
+                                                .background(
+                                                    Brush.radialGradient(
+                                                        listOf(Color(0x55FFD54F), Color.Transparent)
+                                                    ),
+                                                    CircleShape
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            AssetImage(
+                                                name = bundle.iconName,
+                                                modifier = Modifier.size(78.dp),
+                                                fallbackLabel = "🪙"
+                                            )
+                                        }
+
+                                        Spacer(Modifier.height(4.dp))
+
+                                        Text(
+                                            text = "${bundle.coins} سکه",
+                                            color = Color(0xFFFFEA00),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 16.sp
+                                        )
+
+                                        Spacer(Modifier.height(8.dp))
+
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    Brush.horizontalGradient(
+                                                        listOf(Color(0xFF00695C), Color(0xFF26A69A), Color(0xFF00695C))
+                                                    )
+                                                )
+                                                .border(1.dp, Color(0xFFFFE082), RoundedCornerShape(10.dp))
+                                                .padding(vertical = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = bundle.priceTomansLabel,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
