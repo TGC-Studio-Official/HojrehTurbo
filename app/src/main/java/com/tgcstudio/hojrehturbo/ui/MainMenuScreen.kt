@@ -15,7 +15,8 @@ import android.media.MediaPlayer
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +24,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -36,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -109,16 +112,19 @@ fun MainMenuScreen(
         bm?.adapter
     }
 
+    // Launcher to make Host phone discoverable (SHAREit style) before opening RFCOMM server
+    val btDiscoverableLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        onHostBluetooth(bluetoothAdapter)
+    }
+
+    // Active Bluetooth Radar Discovery Receiver (discovers un-paired nearby phones in real time)
     DisposableEffect(showBluetoothDialog) {
         if (!showBluetoothDialog || bluetoothAdapter == null) {
             onDispose {}
         } else {
-            val initial = try {
-                bluetoothAdapter.bondedDevices?.toList() ?: emptyList()
-            } catch (_: Exception) {
-                emptyList()
-            }
-            discoveredDevices = initial
+            discoveredDevices = emptyList()
             isScanningBt = true
 
             val receiver = object : BroadcastReceiver() {
@@ -209,12 +215,11 @@ fun MainMenuScreen(
                 delay(45L)
             }
             walkOffsetX.snapTo(0f)
-            currentFrameIdx = walkFrames.lastIndex
+            currentFrameIdx = 0
             isWalkingIn = false
         }
     }
 
-    // Natural 1x dance tempo (150ms per frame across 36 frames = ~5.4s per loop)
     LaunchedEffect(shagerdMode) {
         if (shagerdMode == 1 || shagerdMode == 2) {
             isWalkingIn = false
@@ -433,11 +438,11 @@ fun MainMenuScreen(
                             )
                         }
                         walkFrames.isNotEmpty() -> {
-                            // Uses walkFrames while walking AND holds walkFrames.last() once arrived so zero hitch occurs
+                            // First frame of walkFrames is Shagerd's standing idle pose
                             val frameBitmap = if (isWalkingIn) {
                                 walkFrames[currentFrameIdx % walkFrames.size]
                             } else {
-                                walkFrames.last()
+                                walkFrames.first()
                             }
                             Image(
                                 bitmap = frameBitmap,
@@ -560,7 +565,6 @@ fun MainMenuScreen(
             }
         }
 
-        // Custom Bazaar-Themed Online Server Dialog
         if (showServerDialog) {
             BazaarModalDialog(
                 title = "تنظیم سرور آنلاین",
@@ -592,7 +596,6 @@ fun MainMenuScreen(
             }
         }
 
-        // Custom Bazaar-Themed Local Wi-Fi 4-Digit PIN Modal
         if (showLocalWifiDialog) {
             BazaarModalDialog(
                 title = "رقابت محلی روی وای‌فای",
@@ -650,58 +653,85 @@ fun MainMenuScreen(
             }
         }
 
-        // Custom Bazaar-Themed Bluetooth Nearby Scanner Modal
+        // SHAREit-Style Bluetooth Radar Scanner Modal (No Settings Pairing Required)
         if (showBluetoothDialog) {
+            val radarAnim = rememberInfiniteTransition(label = "radar")
+            val pulseScale by radarAnim.animateFloat(
+                initialValue = 0.25f,
+                targetValue = 1.0f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1400, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "pulse"
+            )
+
             BazaarModalDialog(
-                title = "رقابت بلوتوثی با دوست",
-                subtitle = "اتصال مستقیم نزدیک بدون نیاز به اینترنت و وای‌فای",
+                title = "رادار بلوتوثی بازی (بدون جفت‌سازی)",
+                subtitle = "یک نفر میزبان شود و نفر دوم روی نام گوشی ضربه بزند",
                 onDismiss = { showBluetoothDialog = false }
             ) {
                 BazaarActionButton(
-                    text = "ساخت اتاق بلوتوث (میزبان)",
+                    text = "ساخت اتاق میزبان (قابل مشاهده شدن)",
                     isPrimary = true,
                     onClick = {
                         showBluetoothDialog = false
-                        onHostBluetooth(bluetoothAdapter)
+                        val discoverableIntent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).apply {
+                            putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
+                        }
+                        try {
+                            btDiscoverableLauncher.launch(discoverableIntent)
+                        } catch (_: Exception) {
+                            onHostBluetooth(bluetoothAdapter)
+                        }
                     }
                 )
 
                 Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+
+                // Animated Radar Sweep Circle
+                Box(
+                    modifier = Modifier
+                        .size(84.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x550A1D1F))
+                        .border(1.5.dp, Color(0xFF4DB6AC), CircleShape)
+                        .clickable {
+                            try {
+                                discoveredDevices = emptyList()
+                                bluetoothAdapter?.cancelDiscovery()
+                                bluetoothAdapter?.startDiscovery()
+                                isScanningBt = true
+                            } catch (_: Exception) {}
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = if (isScanningBt) "در حال جستجوی گوشی‌های اطراف..." else "گوشی‌های نزدیک یافت‌شده:",
-                        color = Color(0xFF80CBC4),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0x33D99B52))
-                            .border(1.dp, Color(0xFFD99B52), RoundedCornerShape(8.dp))
-                            .clickable {
-                                try {
-                                    bluetoothAdapter?.cancelDiscovery()
-                                    bluetoothAdapter?.startDiscovery()
-                                    isScanningBt = true
-                                } catch (_: Exception) {}
-                            }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text("اسکن مجدد ↻", color = Color(0xFFFFE0B2), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawCircle(
+                            color = Color(0xFF26A69A).copy(alpha = 1f - pulseScale),
+                            radius = (size.minDimension / 2f) * pulseScale,
+                            style = Stroke(width = 3f)
+                        )
+                        drawCircle(
+                            color = Color(0xFFD99B52),
+                            radius = 8f
+                        )
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (isScanningBt) "رادار در حال اسکن گوشی‌های نزدیک..." else "برای اسکن مجدد روی رادار ضربه بزنید",
+                    color = Color(0xFF80CBC4),
+                    fontSize = 11.sp
+                )
+
+                Spacer(Modifier.height(10.dp))
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 180.dp)
+                        .heightIn(max = 170.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -711,13 +741,13 @@ fun MainMenuScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(Color(0x440A1D1F))
-                                .padding(14.dp),
+                                .padding(12.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "بلوتوث دوستتان روشن باشد و در همین صفحه منتظر بماند...",
+                                text = "در انتظار شناسایی گوشی میزبان...\n(مکان/Location گوشی برای اسکن بلوتوث روشن باشد)",
                                 color = Color(0xFFD7CCC8),
-                                fontSize = 12.sp,
+                                fontSize = 11.sp,
                                 textAlign = TextAlign.Center
                             )
                         }
@@ -727,8 +757,8 @@ fun MainMenuScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xAA0E2C2F))
-                                    .border(1.dp, Color(0xFF4DB6AC), RoundedCornerShape(12.dp))
+                                    .background(Color(0xCC0E2C2F))
+                                    .border(1.5.dp, Color(0xFFD99B52), RoundedCornerShape(12.dp))
                                     .clickable {
                                         showBluetoothDialog = false
                                         onJoinBluetooth(bluetoothAdapter, dev)
@@ -739,8 +769,8 @@ fun MainMenuScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = dev.name ?: "دستگاه ناشناس",
-                                        color = Color.White,
+                                        text = dev.name ?: "گوشی ناشناس",
+                                        color = Color(0xFFFFE082),
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.sp,
                                         maxLines = 1
@@ -752,8 +782,8 @@ fun MainMenuScreen(
                                     )
                                 }
                                 Text(
-                                    text = "اتصال ←",
-                                    color = Color(0xFFFFD54F),
+                                    text = "ورود به بازی ←",
+                                    color = Color(0xFF69F0AE),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp
                                 )
