@@ -218,3 +218,11 @@ class EconomyStore(context: Context) {
         return ((titleOrdinal + 1) * 2).coerceIn(2, 10)
     }
 }
+
+
+data class LoanOffer(
+    val principalCoins: Int = 500,
+    val repayCoins: Int = 600,
+    val durationLabel: String = "۵ دست بازی (موقت)",
+    val noteFa: String = "شرایط وام متغیر است و به‌زودی نهایی می‌شود"
+)

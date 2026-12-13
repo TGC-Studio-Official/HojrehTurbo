@@ -122,6 +122,11 @@ class MainActivity : ComponentActivity() {
                         val newCoins = economyStore.claimDailyBonus(economy.coins, economy.streakDay)
                         economy = economy.copy(coins = newCoins, dailyBonusClaimedToday = true)
                     },
+                    onAcceptLoan = { offer ->
+                        val nextCoins = economy.coins + offer.principalCoins
+                        economyStore.saveCoins(nextCoins)
+                        economy = economy.copy(coins = nextCoins)
+                    },
                     onBuyCoinBundle = { bundle ->
                         val nextCoins = economy.coins + bundle.coins
                         economyStore.saveCoins(nextCoins)
