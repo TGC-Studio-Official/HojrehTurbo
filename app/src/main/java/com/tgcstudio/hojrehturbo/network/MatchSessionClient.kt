@@ -34,7 +34,7 @@ interface MatchTransport {
 }
 
 class HaioClient(
-    hostAndPort: String = "10.226.198.90:3000",
+    hostAndPort: String = "hojreh-turbo-server.onrender.com",
     private val onMatchFound: (isBotMatch: Boolean, roomId: String) -> Unit,
     private val onOpponentEvent: (enemyIndex: Int, score: Int, rotten: Int, activeBoosterId: String) -> Unit,
     private val onReceiveRotten: () -> Unit,

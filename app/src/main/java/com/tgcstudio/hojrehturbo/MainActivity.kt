@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
             val scope = rememberCoroutineScope()
 
             var serverHost by remember {
-                mutableStateOf(netPrefs.getString("server_host", "10.226.198.90:3000") ?: "10.226.198.90:3000")
+                mutableStateOf(netPrefs.getString("server_host", "hojreh-turbo-server.onrender.com") ?: "hojreh-turbo-server.onrender.com")
             }
             var searchStatus by remember { mutableStateOf("") }
             var isOnlineSearch by remember { mutableStateOf(false) }
