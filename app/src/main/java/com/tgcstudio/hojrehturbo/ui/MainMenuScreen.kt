@@ -1,5 +1,7 @@
 package com.tgcstudio.hojrehturbo.ui
 
+import androidx.compose.ui.text.font.Font
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
