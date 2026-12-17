@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val profileStore = PlayerProfileStore(this)
         val economyStore = EconomyStore(this)
+        val loanStore = LoanStore(this)
         val netPrefs = getSharedPreferences("hojreh_net_prefs", Context.MODE_PRIVATE)
 
         val customFontId = listOf("npiesfahan", "bazaar_font", "vazirmatn_regular", "game_font")
@@ -61,6 +62,19 @@ class MainActivity : ComponentActivity() {
             var isLoggedIn by remember { mutableStateOf(profileStore.isLoggedIn()) }
             var profile by remember { mutableStateOf(profileStore.loadProfile()) }
             var economy by remember { mutableStateOf(economyStore.load(profile.username)) }
+            var activeLoan by remember { mutableStateOf(loanStore.loadActiveLoan()) }
+
+            // Apply 10% daily credit penalty on overdue loans whenever app opens
+            LaunchedEffect(Unit) {
+                val (updatedCredits, updatedLoan, penalizedDays) = loanStore.applyOverduePenaltyIfNeeded(profile.totalCredits)
+                activeLoan = updatedLoan
+                if (penalizedDays > 0 && updatedCredits != profile.totalCredits) {
+                    val penalizedProfile = profile.copy(totalCredits = updatedCredits)
+                    profile = penalizedProfile
+                    profileStore.saveProfile(penalizedProfile)
+                    scope.launch { SupabaseClient.syncProfile(penalizedProfile) }
+                }
+            }
             val scope = rememberCoroutineScope()
 
             var serverHost by remember {
@@ -122,10 +136,22 @@ class MainActivity : ComponentActivity() {
                         val newCoins = economyStore.claimDailyBonus(economy.coins, economy.streakDay)
                         economy = economy.copy(coins = newCoins, dailyBonusClaimedToday = true)
                     },
+                    activeLoan = activeLoan,
                     onAcceptLoan = { offer ->
+                        activeLoan = loanStore.saveNewLoan(offer)
                         val nextCoins = economy.coins + offer.principalCoins
                         economyStore.saveCoins(nextCoins)
                         economy = economy.copy(coins = nextCoins)
+                    },
+                    onRepayLoan = {
+                        val loan = activeLoan
+                        if (loan != null && economy.coins >= loan.repayCoins) {
+                            val nextCoins = economy.coins - loan.repayCoins
+                            economyStore.saveCoins(nextCoins)
+                            economy = economy.copy(coins = nextCoins)
+                            loanStore.clearLoan()
+                            activeLoan = null
+                        }
                     },
                     onBuyCoinBundle = { bundle ->
                         val nextCoins = economy.coins + bundle.coins

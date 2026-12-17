@@ -50,6 +50,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -95,7 +97,9 @@ fun MainMenuScreen(
     onWatchAdReward: () -> Unit,
     onClaimDailyBonus: () -> Unit,
     onBuyCoinBundle: (CoinBundle) -> Unit,
+    activeLoan: ActiveLoan? = null,
     onAcceptLoan: (LoanOffer) -> Unit = {},
+    onRepayLoan: () -> Unit = {},
     onUpgradeOrBuyBooster: (BoosterType) -> Unit,
     onUpdateAudioSettings: (Boolean, Float, Boolean, Float, Boolean) -> Unit,
     onUpdateProfileAppearance: (String, Int, Boolean) -> Unit,
@@ -1135,9 +1139,15 @@ fun MainMenuScreen(
 
             "loan" -> {
                 LoanMerchantDialog(
-                    offer = remember { LoanOffer() },
+                    maxLoanAmount = profile.totalCredits.coerceAtLeast(0),
+                    playerCoins = economy.coins,
+                    activeLoan = activeLoan,
                     onSignLoan = { offer ->
                         onAcceptLoan(offer)
+                        activeModal = null
+                    },
+                    onRepayLoan = {
+                        onRepayLoan()
                         activeModal = null
                     },
                     onDismiss = { activeModal = null }
@@ -1499,22 +1509,52 @@ fun AssetImage(
 
 @Composable
 private fun LoanMerchantDialog(
-    offer: LoanOffer,
+    maxLoanAmount: Int,
+    playerCoins: Int,
+    activeLoan: ActiveLoan?,
     onSignLoan: (LoanOffer) -> Unit,
+    onRepayLoan: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val videoResId = remember {
+    val askVideoId = remember {
+        context.resources.getIdentifier("loan_ask", "raw", context.packageName)
+    }
+    val introVideoId = remember {
         context.resources.getIdentifier("loan_intro", "raw", context.packageName)
     }
-    var showContractOnPaper by remember { mutableStateOf(videoResId == 0) }
+    val handwritingFontId = remember {
+        context.resources.getIdentifier("handwriting", "font", context.packageName)
+    }
+    val handwritingFamily = remember(handwritingFontId) {
+        if (handwritingFontId != 0) FontFamily(Font(handwritingFontId)) else FontFamily.Cursive
+    }
+
+    // 0 = play loan_ask.mp4, 1 = slider amount selector, 2 = play loan_intro.mp4, 3 = transparent handwritten contract on paper
+    var stage by remember {
+        mutableStateOf(
+            when {
+                activeLoan != null -> 4
+                askVideoId != 0 -> 0
+                else -> 1
+            }
+        )
+    }
+    var selectedAmount by remember(maxLoanAmount) {
+        mutableStateOf(maxLoanAmount.toFloat())
+    }
+    val chosenPrincipal = selectedAmount.toInt().coerceIn(0, maxLoanAmount)
+    val currentOffer = remember(chosenPrincipal) { calculateLoanOffer(chosenPrincipal) }
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
 
-    // Reveal the contract right as the merchant holds the torn notebook paper up (~7.8s into the 10s clip)
-    LaunchedEffect(videoResId) {
-        if (videoResId != 0) {
-            delay(7800L)
-            showContractOnPaper = true
+    LaunchedEffect(stage, introVideoId) {
+        if (stage == 2) {
+            if (introVideoId == 0) {
+                stage = 3
+            } else {
+                delay(7800L)
+                stage = 3
+            }
         }
     }
 
@@ -1544,7 +1584,7 @@ private fun LoanMerchantDialog(
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp
                     )
-                    if (!showContractOnPaper) {
+                    if (stage == 0 || stage == 2) {
                         Text(
                             text = "رد کردن ⏭",
                             color = Color(0xFF80CBC4),
@@ -1554,12 +1594,16 @@ private fun LoanMerchantDialog(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(Color(0x44000000))
                                 .clickable {
-                                    videoViewRef?.let { vv ->
-                                        try {
-                                            if (vv.duration > 8500) vv.seekTo(8500)
-                                        } catch (_: Exception) {}
+                                    if (stage == 0) {
+                                        stage = 1
+                                    } else {
+                                        videoViewRef?.let { vv ->
+                                            try {
+                                                if (vv.duration > 8500) vv.seekTo(8500)
+                                            } catch (_: Exception) {}
+                                        }
+                                        stage = 3
                                     }
-                                    showContractOnPaper = true
                                 }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         )
@@ -1568,115 +1612,292 @@ private fun LoanMerchantDialog(
 
                 Spacer(Modifier.height(8.dp))
 
-                // 16:9 Animation Frame with Contract Overlay on the Held Paper
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF1E130C))
-                        .border(1.5.dp, Color(0xFFD99B52), RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (videoResId != 0) {
-                        AndroidView(
-                            factory = { ctx ->
-                                VideoView(ctx).apply {
-                                    setVideoURI(Uri.parse("android.resource://${ctx.packageName}/$videoResId"))
-                                    setOnPreparedListener { mp ->
-                                        mp.isLooping = false
-                                        start()
+                when (stage) {
+                    // STAGE 0: New First Animation (loan_ask.mp4)
+                    0 -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF1E130C))
+                                .border(1.5.dp, Color(0xFFD99B52), RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    VideoView(ctx).apply {
+                                        setVideoURI(Uri.parse("android.resource://${ctx.packageName}/$askVideoId"))
+                                        setOnPreparedListener { mp ->
+                                            mp.isLooping = false
+                                            start()
+                                        }
+                                        setOnCompletionListener { stage = 1 }
+                                        setOnErrorListener { _, _, _ ->
+                                            stage = 1
+                                            true
+                                        }
                                     }
-                                    setOnCompletionListener {
-                                        showContractOnPaper = true
-                                    }
-                                    setOnErrorListener { _, _, _ ->
-                                        showContractOnPaper = true
-                                        true
-                                    }
-                                    videoViewRef = this
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
 
-                    // Contract text rendered directly onto the white paper held between the merchant's hands
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = showContractOnPaper,
-                        enter = fadeIn(animationSpec = tween(450)),
-                        modifier = Modifier
-                            .fillMaxWidth(0.64f)
-                            .fillMaxHeight(0.84f)
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 6.dp)
-                    ) {
+                    // STAGE 1: Slider Amount Selection (max = player's current credit)
+                    1 -> {
                         Column(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xE8F6EFE2))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.SpaceBetween,
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xAA0A1D1F))
+                                .border(1.dp, Color(0x66D99B52), RoundedCornerShape(14.dp))
+                                .padding(14.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "سند وام بازارچه (پیش‌نویس)",
-                                color = Color(0xFF3E2723),
-                                fontWeight = FontWeight.ExtraBold,
+                                text = "مبلغ وام درخواستی را انتخاب کنید",
+                                color = Color(0xFFFFE0B2),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "حداکثر مجاز (معادل اعتبار شما): ${maxLoanAmount.toPersianDigits()} سکه",
+                                color = Color(0xFF80CBC4),
+                                fontSize = 12.sp
+                            )
+                            Spacer(Modifier.height(10.dp))
+
+                            if (maxLoanAmount <= 0) {
+                                Text(
+                                    text = "برای دریافت وام، ابتدا کمی اعتبار در بازی جمع کنید!",
+                                    color = Color(0xFFFFAB91),
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                            } else {
+                                Text(
+                                    text = "${chosenPrincipal.toPersianDigits()} سکه",
+                                    color = Color(0xFFFFD54F),
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Slider(
+                                    value = selectedAmount,
+                                    onValueChange = { selectedAmount = it },
+                                    valueRange = 0f..maxLoanAmount.toFloat()
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = "بازپرداخت (با ۲۰٪ سود): ${currentOffer.repayCoins.toPersianDigits()} سکه",
+                                    color = Color(0xFFFFAB91),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "مهلت: ۱ هفته واقعی (تأخیر = ۱۰٪ کسر اعتبار در هر روز)",
+                                    color = Color(0xFFD7CCC8),
+                                    fontSize = 11.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                BazaarActionButton(
+                                    text = "ادامه و تنظیم سند",
+                                    isPrimary = true,
+                                    enabled = chosenPrincipal > 0,
+                                    onClick = { stage = 2 }
+                                )
+                            }
+                        }
+                    }
+
+                    // STAGE 2 & 3: loan_intro.mp4 + Transparent Handwritten Contract directly on held paper
+                    2, 3 -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF1E130C))
+                                .border(1.5.dp, Color(0xFFD99B52), RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (introVideoId != 0) {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        VideoView(ctx).apply {
+                                            setVideoURI(Uri.parse("android.resource://${ctx.packageName}/$introVideoId"))
+                                            setOnPreparedListener { mp ->
+                                                mp.isLooping = false
+                                                start()
+                                            }
+                                            setOnCompletionListener { stage = 3 }
+                                            setOnErrorListener { _, _, _ ->
+                                                stage = 3
+                                                true
+                                            }
+                                            videoViewRef = this
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+
+                            // TRANSPARENT handwritten text directly over the merchant's held white paper
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = stage == 3,
+                                enter = fadeIn(animationSpec = tween(450)),
+                                modifier = Modifier
+                                    .fillMaxWidth(0.62f)
+                                    .fillMaxHeight(0.80f)
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 8.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween,
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "سند وام بازارچه",
+                                        color = Color(0xFF261812),
+                                        fontFamily = handwritingFamily,
+                                        fontStyle = FontStyle.Italic,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "مبلغ وام: ${currentOffer.principalCoins.toPersianDigits()} سکه",
+                                            color = Color(0xFF1A237E),
+                                            fontFamily = handwritingFamily,
+                                            fontStyle = FontStyle.Italic,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp
+                                        )
+                                        Text(
+                                            text = "بازپرداخت: ${currentOffer.repayCoins.toPersianDigits()} سکه",
+                                            color = Color(0xFF880E4F),
+                                            fontFamily = handwritingFamily,
+                                            fontStyle = FontStyle.Italic,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp
+                                        )
+                                        Text(
+                                            text = "مهلت: ۷ روز (۲۰٪ سود)",
+                                            color = Color(0xFF2E1E16),
+                                            fontFamily = handwritingFamily,
+                                            fontStyle = FontStyle.Italic,
+                                            fontSize = 10.sp
+                                        )
+                                        Text(
+                                            text = "تأخیر: روزی ۱۰٪ کسر اعتبار",
+                                            color = Color(0xFF4E342E),
+                                            fontFamily = handwritingFamily,
+                                            fontStyle = FontStyle.Italic,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                    Text(
+                                        text = "امضا: ..............",
+                                        color = Color(0xFF1A237E),
+                                        fontFamily = handwritingFamily,
+                                        fontStyle = FontStyle.Italic,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        if (stage == 3) {
+                            BazaarActionButton(
+                                text = "✍️ امضای قرارداد و دریافت ${currentOffer.principalCoins.toPersianDigits()} سکه",
+                                isPrimary = true,
+                                onClick = { onSignLoan(currentOffer) }
+                            )
+                        } else {
+                            Text(
+                                text = "حجره‌دار در حال نوشتن سند وام شماست...",
+                                color = Color(0xFFE6C8A0),
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+
+                    // STAGE 4: Active Loan Repayment View
+                    4 -> if (activeLoan != null) {
+                        val now = System.currentTimeMillis()
+                        val remainingMs = activeLoan.dueAtMs - now
+                        val oneDayMs = 24L * 60L * 60L * 1000L
+                        val isOverdue = remainingMs < 0L
+                        val daysVal = if (isOverdue) {
+                            ((-remainingMs) / oneDayMs).toInt().coerceAtLeast(1)
+                        } else {
+                            ((remainingMs / oneDayMs) + 1).toInt()
+                        }
+                        val canRepay = playerCoins >= activeLoan.repayCoins
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xAA0A1D1F))
+                                .border(1.dp, if (isOverdue) Color(0xFFFF5252) else Color(0xFFD99B52), RoundedCornerShape(14.dp))
+                                .padding(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = if (isOverdue) "⚠️ وام شما معوق شده است!" else "شما یک وام فعال دارید",
+                                color = if (isOverdue) Color(0xFFFF8A80) else Color(0xFFFFE082),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "مبلغ دریافتی: ${activeLoan.principalCoins.toPersianDigits()} سکه",
+                                color = Color.White,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "مبلغ بازپرداخت: ${activeLoan.repayCoins.toPersianDigits()} سکه",
+                                color = Color(0xFFFFD54F),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                text = if (isOverdue) {
+                                    "تأخیر: ${daysVal.toPersianDigits()} روز (هر روز ۱۰٪ اعتبار کسر می‌شود)"
+                                } else {
+                                    "مهلت باقی‌مانده: حدود ${daysVal.toPersianDigits()} روز"
+                                },
+                                color = if (isOverdue) Color(0xFFFF8A80) else Color(0xFF80CBC4),
                                 fontSize = 12.sp,
                                 textAlign = TextAlign.Center
                             )
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = "• مبلغ وام: ${offer.principalCoins.toPersianDigits()} سکه",
-                                    color = Color(0xFF1B5E20),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
-                                )
-                                Text(
-                                    text = "• بازپرداخت: ${offer.repayCoins.toPersianDigits()} سکه",
-                                    color = Color(0xFFB71C1C),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
-                                )
-                                Text(
-                                    text = "• مهلت: ${offer.durationLabel}",
-                                    color = Color(0xFF4E342E),
-                                    fontSize = 10.sp
-                                )
-                            }
-                            Text(
-                                text = "امضا: ......................",
-                                color = Color(0xFF5D4037),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
+                            Spacer(Modifier.height(12.dp))
+                            BazaarActionButton(
+                                text = if (canRepay) {
+                                    "تسویه وام (${activeLoan.repayCoins.toPersianDigits()} سکه)"
+                                } else {
+                                    "سکه کافی نیست (${activeLoan.repayCoins.toPersianDigits()} لازم است)"
+                                },
+                                isPrimary = true,
+                                enabled = canRepay,
+                                onClick = onRepayLoan
                             )
                         }
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
-
-                if (showContractOnPaper) {
-                    BazaarActionButton(
-                        text = "✍️ امضای قرارداد و دریافت ${offer.principalCoins.toPersianDigits()} سکه",
-                        isPrimary = true,
-                        onClick = { onSignLoan(offer) }
-                    )
-                    Spacer(Modifier.height(6.dp))
-                } else {
-                    Text(
-                        text = "حجره‌دار در حال نوشتن شرایط وام شماست...",
-                        color = Color(0xFFE6C8A0),
-                        fontSize = 12.sp
-                    )
-                    Spacer(Modifier.height(4.dp))
-                }
-
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = "بستن پنجره",
                     color = Color(0xFFE6C8A0),

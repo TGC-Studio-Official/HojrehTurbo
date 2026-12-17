@@ -226,3 +226,87 @@ data class LoanOffer(
     val durationLabel: String = "۵ دست بازی (موقت)",
     val noteFa: String = "شرایط وام متغیر است و به‌زودی نهایی می‌شود"
 )
+
+
+data class ActiveLoan(
+    val principalCoins: Int,
+    val repayCoins: Int,
+    val takenAtMs: Long,
+    val dueAtMs: Long,
+    val lastPenaltyDayApplied: Int = 0
+)
+
+fun calculateLoanOffer(principalCoins: Int): LoanOffer {
+    val cleanPrincipal = principalCoins.coerceAtLeast(0)
+    val repay = (cleanPrincipal * 1.20f).toInt()
+    return LoanOffer(
+        principalCoins = cleanPrincipal,
+        repayCoins = repay,
+        durationLabel = "۷ روز واقعی (یک هفته)",
+        noteFa = "هر روز تأخیر = ۱۰٪ کسر از اعتبار"
+    )
+}
+
+class LoanStore(context: android.content.Context) {
+    private val prefs = context.getSharedPreferences("hojreh_loan_v1", android.content.Context.MODE_PRIVATE)
+    private val oneDayMs = 24L * 60L * 60L * 1000L
+    private val sevenDaysMs = 7L * oneDayMs
+
+    fun loadActiveLoan(): ActiveLoan? {
+        val principal = prefs.getInt("principal", 0)
+        if (principal <= 0) return null
+        return ActiveLoan(
+            principalCoins = principal,
+            repayCoins = prefs.getInt("repay", 0),
+            takenAtMs = prefs.getLong("taken_at", 0L),
+            dueAtMs = prefs.getLong("due_at", 0L),
+            lastPenaltyDayApplied = prefs.getInt("last_penalty_day", 0)
+        )
+    }
+
+    fun saveNewLoan(offer: LoanOffer): ActiveLoan {
+        val now = System.currentTimeMillis()
+        val loan = ActiveLoan(
+            principalCoins = offer.principalCoins,
+            repayCoins = offer.repayCoins,
+            takenAtMs = now,
+            dueAtMs = now + sevenDaysMs,
+            lastPenaltyDayApplied = 0
+        )
+        prefs.edit()
+            .putInt("principal", loan.principalCoins)
+            .putInt("repay", loan.repayCoins)
+            .putLong("taken_at", loan.takenAtMs)
+            .putLong("due_at", loan.dueAtMs)
+            .putInt("last_penalty_day", 0)
+            .apply()
+        return loan
+    }
+
+    fun clearLoan() {
+        prefs.edit().clear().apply()
+    }
+
+    /**
+     * Deducts 10% of the player's current credits for each full overdue calendar day after day 7.
+     * Returns (updatedCredits, updatedLoan, daysPenalizedNow).
+     */
+    fun applyOverduePenaltyIfNeeded(currentCredits: Int): Triple<Int, ActiveLoan?, Int> {
+        val loan = loadActiveLoan() ?: return Triple(currentCredits, null, 0)
+        val now = System.currentTimeMillis()
+        if (now <= loan.dueAtMs) return Triple(currentCredits, loan, 0)
+
+        val overdueDays = ((now - loan.dueAtMs) / oneDayMs).toInt().coerceAtLeast(0)
+        val unappliedDays = overdueDays - loan.lastPenaltyDayApplied
+        if (unappliedDays <= 0) return Triple(currentCredits, loan, 0)
+
+        var newCredits = currentCredits.toDouble()
+        repeat(unappliedDays) {
+            newCredits *= 0.90
+        }
+        val finalCredits = newCredits.toInt().coerceAtLeast(0)
+        val updatedLoan = loan.copy(lastPenaltyDayApplied = overdueDays)
+        prefs.edit().putInt("last_penalty_day", overdueDays).apply()
+        return Triple(finalCredits, updatedLoan, unappliedDays)
+    }
+}
