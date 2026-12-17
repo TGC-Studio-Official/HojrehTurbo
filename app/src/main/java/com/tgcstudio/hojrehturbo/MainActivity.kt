@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
                     val penalizedProfile = profile.copy(totalCredits = updatedCredits)
                     profile = penalizedProfile
                     profileStore.saveProfile(penalizedProfile)
-                    scope.launch { SupabaseClient.syncProfile(penalizedProfile) }
+                    SupabaseClient.syncProfile(penalizedProfile)
                 }
             }
             val scope = rememberCoroutineScope()
