@@ -3,7 +3,6 @@ const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 3000;
 
-// HTTP endpoint for Render health checks & browser verification
 const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end('Hojreh Turbo Matchmaking Server Online\n');
@@ -11,22 +10,33 @@ const server = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({ server });
 
-let queue = [];
+let queue1v1 = [];
+let queue1v1v1 = [];
+let backfillTimer = null;
 
-function startRoom(players) {
+function startRoom(players, fillWithBot = false) {
   const roomId = 'room_' + Date.now();
-  console.log(`Starting ${roomId} with ${players.length} human(s)`);
+  console.log(`Starting ${roomId} with ${players.length} human(s), fillWithBot=${fillWithBot}`);
   players.forEach((p, idx) => {
     p.roomPlayers = players;
     p.playerIdx = idx;
     if (p.readyState === 1) {
       p.send(JSON.stringify({
         type: 'MATCH_START',
-        isBotMatch: players.length < 3,
+        isBotMatch: fillWithBot,
         roomId
       }));
     }
   });
+}
+
+function cleanQueues(ws) {
+  queue1v1 = queue1v1.filter((p) => p !== ws && p.readyState === 1);
+  queue1v1v1 = queue1v1v1.filter((p) => p !== ws && p.readyState === 1);
+  if (queue1v1v1.length < 2 && backfillTimer) {
+    clearTimeout(backfillTimer);
+    backfillTimer = null;
+  }
 }
 
 wss.on('connection', (ws, req) => {
@@ -36,22 +46,36 @@ wss.on('connection', (ws, req) => {
 
   ws.on('message', (raw) => {
     let msg;
-    try {
-      msg = JSON.parse(raw.toString());
-    } catch {
-      return;
-    }
+    try { msg = JSON.parse(raw.toString()); } catch { return; }
 
     if (msg.type === 'JOIN_QUEUE') {
       ws.playerName = msg.name || 'Player';
-      queue = queue.filter((p) => p !== ws && p.readyState === 1);
-      queue.push(ws);
-      console.log(`Queue size: ${queue.length} (${ws.playerName})`);
+      const mode = msg.mode === '1v1' ? '1v1' : '1v1v1';
+      cleanQueues(ws);
 
-      // Starts match as soon as 2+ humans join (fills 3rd slot with bot if 2 humans)
-      if (queue.length >= 2) {
-        const players = queue.splice(0, 3);
-        startRoom(players);
+      if (mode === '1v1') {
+        queue1v1.push(ws);
+        console.log(`1v1 queue size: ${queue1v1.length} (${ws.playerName})`);
+        if (queue1v1.length >= 2) {
+          startRoom(queue1v1.splice(0, 2), false);
+        }
+      } else {
+        queue1v1v1.push(ws);
+        console.log(`1v1v1 queue size: ${queue1v1v1.length} (${ws.playerName})`);
+        if (queue1v1v1.length >= 3) {
+          if (backfillTimer) { clearTimeout(backfillTimer); backfillTimer = null; }
+          startRoom(queue1v1v1.splice(0, 3), false);
+        } else if (queue1v1v1.length === 2 && !backfillTimer) {
+          // Wait 8 seconds for a 3rd human; otherwise start with a bot in slot 3
+          backfillTimer = setTimeout(() => {
+            backfillTimer = null;
+            queue1v1v1 = queue1v1v1.filter((p) => p.readyState === 1);
+            if (queue1v1v1.length >= 2) {
+              const count = Math.min(3, queue1v1v1.length);
+              startRoom(queue1v1v1.splice(0, count), count < 3);
+            }
+          }, 8000);
+        }
       }
     } else if (msg.type === 'THROW_ROTTEN' && ws.roomPlayers) {
       const others = ws.roomPlayers.filter((p) => p !== ws);
@@ -75,12 +99,11 @@ wss.on('connection', (ws, req) => {
   });
 
   ws.on('close', () => {
-    queue = queue.filter((p) => p !== ws);
-    console.log('Phone disconnected. Queue size:', queue.length);
+    cleanQueues(ws);
+    console.log(`Phone disconnected. 1v1=${queue1v1.length}, 1v1v1=${queue1v1v1.length}`);
   });
 });
 
-// Keep WebSocket connections alive through Render's reverse proxy
 const heartbeat = setInterval(() => {
   wss.clients.forEach((ws) => {
     if (ws.isAlive === false) return ws.terminate();

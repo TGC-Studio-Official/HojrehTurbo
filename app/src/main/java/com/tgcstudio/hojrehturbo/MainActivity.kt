@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
             }
             var searchStatus by remember { mutableStateOf("") }
             var isOnlineSearch by remember { mutableStateOf(false) }
+            var onlineFormat by remember { mutableStateOf("1v1v1") }
 
             var inGame by remember { mutableStateOf(false) }
             var isSearching by remember { mutableStateOf(false) }
@@ -193,6 +194,8 @@ class MainActivity : ComponentActivity() {
                         economy = economy.copy(displayName = newDisplayName, avatarIndex = newAvatarIdx)
                         scope.launch { SupabaseClient.syncProfile(updatedProfile) }
                     },
+                    onlineFormat = onlineFormat,
+                    onOnlineFormatChanged = { onlineFormat = it },
                     onPlayOnline = {
                         isSearching = true
                         isOnlineSearch = true
@@ -216,7 +219,7 @@ class MainActivity : ComponentActivity() {
                             onStatusChanged = { searchStatus = it }
                         )
                         activeTransport = client
-                        client.findMatch(economy.displayName)
+                        client.findMatch(economy.displayName, onlineFormat)
                     },
                     onHostLocalWifi = {
                         isSearching = true

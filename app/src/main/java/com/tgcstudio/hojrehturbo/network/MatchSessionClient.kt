@@ -49,7 +49,7 @@ class HaioClient(
         .build()
     private var webSocket: WebSocket? = null
 
-    fun findMatch(playerName: String) {
+    fun findMatch(playerName: String, mode: String = "1v1v1") {
         mainHandler.post { onStatusChanged("در حال اتصال به $cleanHost ...") }
         val request = try {
             Request.Builder().url(serverUrl).build()
@@ -64,6 +64,7 @@ class HaioClient(
                 val payload = JSONObject().apply {
                     put("type", "JOIN_QUEUE")
                     put("name", playerName)
+                    put("mode", mode)
                 }
                 webSocket.send(payload.toString())
             }
@@ -250,8 +251,11 @@ class DirectPeerTransport(
             try {
                 adapter?.cancelDiscovery()
                 mainHandler.post { onStatusChanged("در حال اتصال به ${device.name ?: device.address}...") }
-                val sock = device.createInsecureRfcommSocketToServiceRecord(BT_SERVICE_UUID)
-                sock.connect()
+                val sock = try {
+                    device.createInsecureRfcommSocketToServiceRecord(BT_SERVICE_UUID).also { it.connect() }
+                } catch (_: Exception) {
+                    device.createRfcommSocketToServiceRecord(BT_SERVICE_UUID).also { it.connect() }
+                }
                 btSocket = sock
                 writer = PrintWriter(sock.outputStream, true)
                 mainHandler.post { onMatchFound(true, "bt_room") }

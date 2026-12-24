@@ -105,6 +105,8 @@ fun MainMenuScreen(
     onUpgradeOrBuyBooster: (BoosterType) -> Unit,
     onUpdateAudioSettings: (Boolean, Float, Boolean, Float, Boolean) -> Unit,
     onUpdateProfileAppearance: (String, Int, Boolean) -> Unit,
+    onlineFormat: String = "1v1v1",
+    onOnlineFormatChanged: (String) -> Unit = {},
     onPlayOnline: () -> Unit,
     onHostLocalWifi: () -> Unit,
     onJoinLocalWifi: (String) -> Unit,
@@ -341,6 +343,20 @@ fun MainMenuScreen(
                             ModePill("وای‌فای", selectedMode == 1) { selectedMode = 1 }
                             ModePill("بلوتوث", selectedMode == 2) { selectedMode = 2 }
                         }
+                        if (selectedMode == 0) {
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xCC143639))
+                                    .border(1.dp, Color(0x88D99B52), RoundedCornerShape(10.dp))
+                                    .padding(2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                ModePill("1v1", onlineFormat == "1v1") { onOnlineFormatChanged("1v1") }
+                                ModePill("1v1v1", onlineFormat == "1v1v1") { onOnlineFormatChanged("1v1v1") }
+                            }
+                        }
 
                         if (selectedMode == 0) {
                             Spacer(Modifier.height(4.dp))
@@ -550,7 +566,7 @@ fun MainMenuScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "$bazaarTitle • ${economy.displayName}",
+                                text = "$bazaarTitle - ${economy.displayName}",
                                 color = Color(0xFFF3C68F),
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
@@ -625,18 +641,18 @@ fun MainMenuScreen(
                 val remaining = (10 - economy.adsWatchedToday).coerceAtLeast(0)
                 BazaarModalDialog(
                     title = "تماشای تبلیغ و دریافت سکه",
-                    subtitle = "روزانه تا ۱۰ تبلیغ تماشا کنید و هر بار ۱۰ سکه بگیرید",
+                    subtitle = "روزانه تا 10 تبلیغ تماشا کنید و هر بار 10 سکه بگیرید",
                     onDismiss = { activeModal = null }
                 ) {
                     Text(
-                        text = "باقی‌مانده امروز: ${remaining.toPersianDigits()} از ۱۰",
+                        text = "باقی‌مانده امروز: ${remaining.toPersianDigits()} از 10",
                         color = Color(0xFFFFE082),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(Modifier.height(12.dp))
                     BazaarActionButton(
-                        text = if (remaining > 0) "تماشای ویدیو (+۱۰ سکه)" else "سقف تبلیغ امروز تمام شد",
+                        text = if (remaining > 0) "تماشای ویدیو (+10 سکه)" else "سقف تبلیغ امروز تمام شد",
                         isPrimary = true,
                         enabled = remaining > 0,
                         onClick = { onWatchAdReward() }
@@ -715,7 +731,7 @@ fun MainMenuScreen(
 
                 BazaarModalDialog(
                     title = "✨ صندوقچه عیدی روزانه ✨",
-                    subtitle = "زنجیره حضور: روز ${economy.streakDay.toPersianDigits()} از ۷ — هر روز ۵ سکه بیشتر!",
+                    subtitle = "زنجیره حضور: روز ${economy.streakDay.toPersianDigits()} از 7 — هر روز 5 سکه بیشتر!",
                     onDismiss = { activeModal = null }
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -807,7 +823,7 @@ fun MainMenuScreen(
                                 Spacer(Modifier.width(10.dp))
                                 Column {
                                     Text(
-                                        text = "روز ۷ • گنجینه بزرگ بازار",
+                                        text = "روز 7 - گنجینه بزرگ بازار",
                                         color = Color(0xFFFFE082),
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 13.sp
@@ -820,7 +836,7 @@ fun MainMenuScreen(
                                 }
                             }
                             Text(
-                                text = if (day7Claimed) "✓" else "+۳۵ سکه",
+                                text = if (day7Claimed) "✓" else "+35 سکه",
                                 color = Color(0xFF69F0AE),
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 15.sp
@@ -842,16 +858,18 @@ fun MainMenuScreen(
             "boosters" -> {
                 BazaarModalDialog(
                     title = "تقویت‌کننده‌های حجره (Boosters)",
-                    subtitle = "سقف ارتقا بر اساس مقام فعلی ($bazaarTitle): سطح ${maxAllowedBoosterLevel.toPersianDigits()} از ۱۰",
+                    subtitle = "سقف ارتقا بر اساس مقام فعلی ($bazaarTitle): سطح ${maxAllowedBoosterLevel.toPersianDigits()} از 10",
                     onDismiss = { activeModal = null }
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 340.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    val boosterScroll = rememberScrollState()
+                    Box(modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 10.dp)
+                                .verticalScroll(boosterScroll),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                         BoosterType.entries.forEach { b ->
                             val curLvl = economy.boosterLevels[b] ?: 0
                             val levelLocked = level < b.minPlayerLevel
@@ -877,7 +895,7 @@ fun MainMenuScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "${b.titleFa} (سطح ${curLvl.toPersianDigits()}/۱۰)",
+                                        text = "${b.titleFa} (سطح ${curLvl.toPersianDigits()}/10)",
                                         color = Color(0xFFFFE082),
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.sp
@@ -913,6 +931,27 @@ fun MainMenuScreen(
                                         textAlign = TextAlign.Center
                                     )
                                 }
+                            }
+                        }
+                        if (boosterScroll.maxValue > 0) {
+                            val fraction = (boosterScroll.value.toFloat() / boosterScroll.maxValue.toFloat()).coerceIn(0f, 1f)
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .width(4.dp)
+                                    .height(280.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(Color(0x44FFFFFF))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .offset(y = (220f * fraction).dp)
+                                        .width(4.dp)
+                                        .height(60.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(Color(0xFFFFD54F))
+                                )
                             }
                         }
                     }
@@ -1039,7 +1078,7 @@ fun MainMenuScreen(
             "info" -> {
                 BazaarModalDialog(
                     title = "راهنمای بازی حجره توربو",
-                    subtitle = "چطور حجره‌دار برتر بازار شویم؟",
+                    subtitle = "",
                     onDismiss = { activeModal = null }
                 ) {
                     Column(
@@ -1049,22 +1088,22 @@ fun MainMenuScreen(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("۱. جمع‌آوری میوه‌های سالم: روی میوه‌های تازه ضربه بزنید تا امتیاز و اعتبار سبد شما بالا برود.", color = Color.White, fontSize = 13.sp)
-                        Text("۲. پرتاب میوه‌های گندیده: میوه‌های گندیده را به سمت چپ یا راست بکشید (Swipe) تا به حجره حریفان پرتاب شوند!", color = Color(0xFFFFCC80), fontSize = 13.sp)
-                        Text("۳. آخرین بازمانده برنده است: اگر کف حجره حریفی پر از میوه گندیده شود حذف می‌شود و رقابت تا آخرین نفر ادامه دارد.", color = Color(0xFF80CBC4), fontSize = 13.sp)
-                        Text("۴. بوسترها و ارتقا: از پایین صفحه در حین بازی بوسترهای فعال را بزنید و با سکه‌هایتان آن‌ها را ارتقا دهید.", color = Color(0xFFE0F2F1), fontSize = 13.sp)
+                        Text("1. جمع‌آوری میوه‌های سالم: روی میوه‌های تازه ضربه بزنید تا امتیاز و اعتبار سبد شما بالا برود.", color = Color.White, fontSize = 13.sp)
+                        Text("2. پرتاب میوه‌های گندیده: میوه‌های گندیده را به سمت چپ یا راست بکشید (Swipe) تا به حجره حریفان پرتاب شوند!", color = Color(0xFFFFCC80), fontSize = 13.sp)
+                        Text("3. آخرین بازمانده برنده است: اگر کف حجره حریفی پر از میوه گندیده شود حذف می‌شود و رقابت تا آخرین نفر ادامه دارد.", color = Color(0xFF80CBC4), fontSize = 13.sp)
+                        Text("4. بوسترها و ارتقا: از پایین صفحه در حین بازی بوسترهای فعال را بزنید و با سکه‌هایتان آن‌ها را ارتقا دهید.", color = Color(0xFFE0F2F1), fontSize = 13.sp)
                     }
                 }
             }
 
             "about" -> {
                 BazaarModalDialog(
-                    title = "درباره ما • استودیو TGC",
+                    title = "درباره ما - استودیو TGC",
                     subtitle = "The Gaming Couple Studio",
                     onDismiss = { activeModal = null }
                 ) {
                     Text(
-                        text = "به زودی...\nدر حال آماده‌سازی بخش معرفی تیم سازنده و داستان بازارچه حجره توربو هستیم!",
+                        text = "به زودی...\nما یک زوج علاقه‌مند به بازی‌سازی هستیم که تصمیم گرفتیم با عشق و خلاقیت، بازی‌هایی با حال‌وهوای اصیل ایرانی بسازیم. حجره توربو اولین ثمره این مسیر مشترک است!",
                         color = Color(0xFFFFE0B2),
                         fontSize = 14.sp,
                         textAlign = TextAlign.Center
@@ -1180,7 +1219,7 @@ fun MainMenuScreen(
                 onDismiss = { showLocalWifiDialog = false }
             ) {
                 BazaarActionButton(
-                    text = "ساخت حجره میزبان و دریافت کد ۴ رقمی",
+                    text = "ساخت حجره میزبان و دریافت کد 4 رقمی",
                     isPrimary = true,
                     onClick = {
                         showLocalWifiDialog = false
@@ -1208,7 +1247,7 @@ fun MainMenuScreen(
                         textAlign = TextAlign.Center,
                         letterSpacing = 6.sp
                     ),
-                    label = { Text("کد ۴ رقمی اتاق میزبان", color = Color(0xFFB2DFDB)) },
+                    label = { Text("کد 4 رقمی اتاق میزبان", color = Color(0xFFB2DFDB)) },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = Color(0xFFFFE082),
                         unfocusedTextColor = Color(0xFFFFE082),
@@ -1692,13 +1731,13 @@ private fun LoanMerchantDialog(
                                 )
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    text = "بازپرداخت (با ۲۰٪ سود): ${currentOffer.repayCoins.toPersianDigits()} سکه",
+                                    text = "بازپرداخت (با 20٪ سود): ${currentOffer.repayCoins.toPersianDigits()} سکه",
                                     color = Color(0xFFFFAB91),
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "مهلت: ۱ هفته واقعی (تأخیر = ۱۰٪ کسر اعتبار در هر روز)",
+                                    text = "مهلت: 1 هفته واقعی (تأخیر = 10٪ کسر اعتبار در هر روز)",
                                     color = Color(0xFFD7CCC8),
                                     fontSize = 11.sp,
                                     textAlign = TextAlign.Center
@@ -1793,14 +1832,14 @@ private fun LoanMerchantDialog(
                                             fontSize = 11.sp
                                         )
                                         Text(
-                                            text = "مهلت: ۷ روز (۲۰٪ سود)",
+                                            text = "مهلت: 7 روز (20٪ سود)",
                                             color = Color(0xFF2E1E16),
                                             fontFamily = handwritingFamily,
                                             fontStyle = FontStyle.Italic,
                                             fontSize = 10.sp
                                         )
                                         Text(
-                                            text = "تأخیر: روزی ۱۰٪ کسر اعتبار",
+                                            text = "تأخیر: روزی 10٪ کسر اعتبار",
                                             color = Color(0xFF4E342E),
                                             fontFamily = handwritingFamily,
                                             fontStyle = FontStyle.Italic,
@@ -1876,7 +1915,7 @@ private fun LoanMerchantDialog(
                             )
                             Text(
                                 text = if (isOverdue) {
-                                    "تأخیر: ${daysVal.toPersianDigits()} روز (هر روز ۱۰٪ اعتبار کسر می‌شود)"
+                                    "تأخیر: ${daysVal.toPersianDigits()} روز (هر روز 10٪ اعتبار کسر می‌شود)"
                                 } else {
                                     "مهلت باقی‌مانده: حدود ${daysVal.toPersianDigits()} روز"
                                 },

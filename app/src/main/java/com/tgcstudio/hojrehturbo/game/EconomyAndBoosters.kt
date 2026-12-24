@@ -36,7 +36,7 @@ enum class BoosterType(
     MONEY(
         id = "money",
         titleFa = "بوستر چک پول",
-        descFa = "بارش چک‌های ۱۰ سکه‌ای بین میوه‌ها",
+        descFa = "بارش چک‌های 10 سکه‌ای بین میوه‌ها",
         iconName = "ic_booster_money",
         fallbackEmoji = "💵",
         minPlayerLevel = 1,
@@ -54,7 +54,7 @@ enum class BoosterType(
     SHIELD(
         id = "shield",
         titleFa = "بوستر سپر محافظ",
-        descFa = "محافظت کامل در برابر میوه‌های گندیده (سطح ۲۵+)",
+        descFa = "محافظت کامل در برابر میوه‌های گندیده (سطح 25+)",
         iconName = "ic_booster_shield",
         fallbackEmoji = "🛡️",
         minPlayerLevel = 25,
@@ -81,10 +81,10 @@ data class CoinBundle(
 )
 
 val COIN_SHOP_BUNDLES = listOf(
-    CoinBundle("coins_200", 200, "۵۰,۰۰۰ تومان", "bundle_1", "شروع سریع"),
-    CoinBundle("coins_1000", 1000, "۱۰۰,۰۰۰ تومان", "bundle_2", "پرفروش‌ترین ★"),
-    CoinBundle("coins_10000", 10000, "۵۰۰,۰۰۰ تومان", "bundle_3", "کیسه حجره‌دار"),
-    CoinBundle("coins_100000", 100000, "۱,۰۰۰,۰۰۰ تومان", "bundle_4", "گنج تاجر 👑")
+    CoinBundle("coins_200", 200, "50,000 تومان", "bundle_1", "شروع سریع"),
+    CoinBundle("coins_1000", 1000, "100,000 تومان", "bundle_2", "پرفروش‌ترین ★"),
+    CoinBundle("coins_10000", 10000, "500,000 تومان", "bundle_3", "کیسه حجره‌دار"),
+    CoinBundle("coins_100000", 100000, "1,000,000 تومان", "bundle_4", "گنج تاجر 👑")
 )
 
 data class GameEconomyState(
@@ -223,7 +223,7 @@ class EconomyStore(context: Context) {
 data class LoanOffer(
     val principalCoins: Int = 500,
     val repayCoins: Int = 600,
-    val durationLabel: String = "۵ دست بازی (موقت)",
+    val durationLabel: String = "5 دست بازی (موقت)",
     val noteFa: String = "شرایط وام متغیر است و به‌زودی نهایی می‌شود"
 )
 
@@ -242,8 +242,8 @@ fun calculateLoanOffer(principalCoins: Int): LoanOffer {
     return LoanOffer(
         principalCoins = cleanPrincipal,
         repayCoins = repay,
-        durationLabel = "۷ روز واقعی (یک هفته)",
-        noteFa = "هر روز تأخیر = ۱۰٪ کسر از اعتبار"
+        durationLabel = "7 روز واقعی (یک هفته)",
+        noteFa = "هر روز تأخیر = 10٪ کسر از اعتبار"
     )
 }
 

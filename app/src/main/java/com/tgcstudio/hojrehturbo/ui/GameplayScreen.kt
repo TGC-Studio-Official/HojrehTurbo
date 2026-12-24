@@ -1,5 +1,9 @@
 package com.tgcstudio.hojrehturbo.ui
 
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.ToneGenerator
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -84,7 +88,7 @@ fun GameplayScreen(
     var leftEnemy by remember {
         mutableStateOf(
             PlayerState(
-                if (isBotMatch && !isTwoPlayerTest) "میرزا (ربات)" else "حریف ۱",
+                if (isBotMatch && !isTwoPlayerTest) "میرزا (ربات)" else "حریف 1",
                 isBot = isBotMatch && !isTwoPlayerTest,
                 maxCapacity = maxRottenCap
             )
@@ -93,7 +97,7 @@ fun GameplayScreen(
     var rightEnemy by remember {
         mutableStateOf(
             if (isTwoPlayerTest) PlayerState("خالی", isBot = true, rottenCapacity = maxRottenCap, maxCapacity = maxRottenCap)
-            else PlayerState(if (isBotMatch) "کریم (ربات)" else "حریف ۲", isBot = isBotMatch, maxCapacity = maxRottenCap)
+            else PlayerState(if (isBotMatch) "کریم (ربات)" else "حریف 2", isBot = isBotMatch, maxCapacity = maxRottenCap)
         )
     }
 
@@ -114,6 +118,24 @@ fun GameplayScreen(
     var elapsedSeconds by remember { mutableStateOf(0) }
     var nextId by remember { mutableStateOf(1L) }
     var shagerdAnimTick by remember { mutableStateOf(0) }
+    val sfxTone = remember {
+        try { ToneGenerator(AudioManager.STREAM_MUSIC, (economy.sfxVolume * 100).toInt().coerceIn(0, 100)) } catch (_: Exception) { null }
+    }
+    DisposableEffect(Unit) {
+        val bgmId = context.resources.getIdentifier("bgm_gameplay", "raw", context.packageName)
+            .takeIf { it != 0 } ?: context.resources.getIdentifier("bgm_main_menu", "raw", context.packageName)
+        val mp = if (bgmId != 0 && economy.musicEnabled) {
+            MediaPlayer.create(context, bgmId)?.apply {
+                isLooping = true
+                setVolume(economy.musicVolume, economy.musicVolume)
+                start()
+            }
+        } else null
+        onDispose {
+            try { mp?.stop(); mp?.release() } catch (_: Exception) {}
+            try { sfxTone?.release() } catch (_: Exception) {}
+        }
+    }
 
     val broomThreshold = 80
     val isBrooming = me.rottenCapacity >= broomThreshold
@@ -171,7 +193,7 @@ fun GameplayScreen(
             activeSurvivors == 0 -> "پایان رقابت! همه حجره‌ها پر شدند"
             activeSurvivors == 1 && !meEliminated -> "پیروزی! شما آخرین بازمانده بازار شدید!"
             activeSurvivors == 1 && meEliminated -> "حجره شما پر شد! نفر آخر برنده شد"
-            sessionCreditValue >= sessionCreditCap -> "پایان دست! سبد پر شد (سقف ۱۰۰ اعتبار)"
+            sessionCreditValue >= sessionCreditCap -> "پایان دست! سبد پر شد (سقف 100 اعتبار)"
             else -> null
         }
     }
@@ -293,6 +315,7 @@ fun GameplayScreen(
             // Bot simulation continues until only 1 survivor remains
             if (isBotMatch && !isTwoPlayerTest && tick % 24 == 0) {
                 if (!leftEliminated) {
+                    if (Random.nextFloat() < 0.04f && leftEnemyBoosterId.isEmpty()) leftEnemyBoosterId = BoosterType.entries.filter { playerLevel >= it.minPlayerLevel }.random().id
                     leftEnemy = leftEnemy.copy(
                         score = leftEnemy.score + if (tick % 48 == 0) Random.nextInt(1, 4) else 0,
                         rottenCapacity = (leftEnemy.rottenCapacity + Random.nextInt(2, 7)).coerceAtMost(maxRottenCap)
@@ -304,13 +327,14 @@ fun GameplayScreen(
                             if (!shieldActive) {
                                 me = me.copy(rottenCapacity = (me.rottenCapacity + 9).coerceAtMost(maxRottenCap))
                             }
-                        } else if (!rightEliminated) {
+                        } else {
                             projectiles = projectiles + ThrownProjectile(nextId++, randomRotten, 0.18f, 0.08f, 0.82f, 0.08f)
                             rightEnemy = rightEnemy.copy(rottenCapacity = (rightEnemy.rottenCapacity + 11).coerceAtMost(maxRottenCap))
                         }
                     }
                 }
                 if (!rightEliminated) {
+                    if (Random.nextFloat() < 0.04f && rightEnemyBoosterId.isEmpty()) rightEnemyBoosterId = BoosterType.entries.filter { playerLevel >= it.minPlayerLevel }.random().id
                     rightEnemy = rightEnemy.copy(
                         score = rightEnemy.score + if (tick % 48 == 0) Random.nextInt(1, 4) else 0,
                         rottenCapacity = (rightEnemy.rottenCapacity + Random.nextInt(2, 7)).coerceAtMost(maxRottenCap)
@@ -323,6 +347,7 @@ fun GameplayScreen(
                                 me = me.copy(rottenCapacity = (me.rottenCapacity + 9).coerceAtMost(maxRottenCap))
                             }
                         } else if (!leftEliminated) {
+                    if (Random.nextFloat() < 0.04f && leftEnemyBoosterId.isEmpty()) leftEnemyBoosterId = BoosterType.entries.filter { playerLevel >= it.minPlayerLevel }.random().id
                             projectiles = projectiles + ThrownProjectile(nextId++, randomRotten, 0.82f, 0.08f, 0.18f, 0.08f)
                             leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 11).coerceAtMost(maxRottenCap))
                         }
@@ -386,7 +411,7 @@ fun GameplayScreen(
             val broomMod = Modifier
                 .align(Alignment.BottomCenter)
                 .offset(x = (-18).dp)
-                .size(135.dp)
+                .size(165.dp)
                 .padding(bottom = 60.dp)
             if (broomFrames.isNotEmpty()) {
                 Image(
@@ -403,7 +428,7 @@ fun GameplayScreen(
             val cleanMod = Modifier
                 .align(Alignment.Center)
                 .offset(y = 28.dp)
-                .size(84.dp)
+                .size(150.dp)
             if (cleanFrames.isNotEmpty()) {
                 Image(
                     bitmap = cleanFrames[shagerdAnimTick % cleanFrames.size],
@@ -477,7 +502,7 @@ fun GameplayScreen(
         cheques.forEach { cheque ->
             Box(
                 modifier = Modifier
-                    .offset(x = screenWidth * cheque.xFraction - 28.dp, y = screenHeight * cheque.yFraction)
+                    .absoluteOffset(x = screenWidth * cheque.xFraction - 28.dp, y = screenHeight * cheque.yFraction)
                     .size(56.dp)
                     .clickable {
                         earnedMatchCoins += 10
@@ -505,7 +530,7 @@ fun GameplayScreen(
 
                 Box(
                     modifier = Modifier
-                        .offset(x = screenWidth * fruit.xFraction - 32.dp, y = screenHeight * fruit.yFraction)
+                        .absoluteOffset(x = screenWidth * fruit.xFraction - 32.dp, y = screenHeight * fruit.yFraction)
                         .size(64.dp)
                         .clickable {
                             if (!fruit.isRotten) {
@@ -529,7 +554,7 @@ fun GameplayScreen(
                         .pointerInput(fruit.id) {
                             detectHorizontalDragGestures { _, dragAmount ->
                                 if (fruit.isRotten) {
-                                    if (dragAmount < -15f && !leftEliminated) {
+                                    if (dragAmount < -15f) {
                                         projectiles = projectiles + ThrownProjectile(
                                             id = nextId++,
                                             assetName = assetName,
@@ -544,7 +569,7 @@ fun GameplayScreen(
                                     } else if (dragAmount > 15f) {
                                         val targetIdx = if (isTwoPlayerTest) 0 else 1
                                         val targetX = if (isTwoPlayerTest) 0.18f else 0.82f
-                                        if (isTwoPlayerTest && !leftEliminated) {
+                                        if (isTwoPlayerTest) {
                                             projectiles = projectiles + ThrownProjectile(
                                                 id = nextId++,
                                                 assetName = assetName,
@@ -556,7 +581,7 @@ fun GameplayScreen(
                                             leftEnemy = leftEnemy.copy(rottenCapacity = (leftEnemy.rottenCapacity + 14).coerceAtMost(maxRottenCap))
                                             transport?.sendThrowRotten(targetIdx)
                                             fruits = fruits.filterNot { it.id == fruit.id }
-                                        } else if (!rightEliminated) {
+                                        } else {
                                             projectiles = projectiles + ThrownProjectile(
                                                 id = nextId++,
                                                 assetName = assetName,
@@ -618,7 +643,7 @@ fun GameplayScreen(
                     fontSize = 20.sp,
                     fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier
-                        .offset(x = screenWidth * popup.xFraction - 18.dp, y = screenHeight * floatY)
+                        .absoluteOffset(x = screenWidth * popup.xFraction - 18.dp, y = screenHeight * floatY)
                         .alpha(fadeAlpha)
                 )
             }
@@ -640,7 +665,7 @@ fun GameplayScreen(
 
                 Box(
                     modifier = Modifier
-                        .offset(x = screenWidth * curX - 28.dp, y = screenHeight * curY)
+                        .absoluteOffset(x = screenWidth * curX - 28.dp, y = screenHeight * curY)
                         .size(56.dp)
                         .scale(curScale)
                         .rotate(curRotation)
@@ -713,8 +738,8 @@ fun GameplayScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(entry.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 Text(
-                                    text = if (entry.survived) "برنده (حجره سالم • گندیدگی ${entry.rottenPct.toPersianDigits()}٪)"
-                                    else "حذف شد (حجره پر شد • ۱۰۰٪)",
+                                    text = if (entry.survived) "برنده (حجره سالم - گندیدگی ${entry.rottenPct.toPersianDigits()}٪)"
+                                    else "حذف شد (حجره پر شد - 100٪)",
                                     color = if (entry.survived) Color(0xFF69F0AE) else Color(0xFFFF8A80),
                                     fontSize = 11.sp
                                 )
@@ -763,10 +788,16 @@ fun PlayerHudCard(
         BoosterType.entries.find { it.id == activeBoosterId }
     }
 
-    Column(
+    val isFull = player.rottenCapacity >= maxRottenCap
+    Box(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .background(Color(0xCC123C3E))
+    ) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (isFull) 0.45f else 1f)
             .padding(6.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -793,7 +824,7 @@ fun PlayerHudCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(player.name, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text(
-                    text = if (extraInfo.isNotEmpty()) "${player.score.toPersianDigits()} • $extraInfo" else player.score.toPersianDigits(),
+                    text = if (extraInfo.isNotEmpty()) "${player.score.toPersianDigits()} - $extraInfo" else player.score.toPersianDigits(),
                     color = Color.White,
                     fontSize = 10.sp,
                     maxLines = 1
@@ -807,5 +838,16 @@ fun PlayerHudCard(
             color = Color(0xFFFF5252),
             trackColor = Color(0x44FFFFFF)
         )
+    }
+    if (isFull) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(Color(0x88000000)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("پر شد", color = Color(0xFFFF8A80), fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+        }
+    }
     }
 }
