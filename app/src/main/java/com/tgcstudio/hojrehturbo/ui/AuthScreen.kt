@@ -15,9 +15,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.tgcstudio.hojrehturbo.game.BazaarTitle
 import com.tgcstudio.hojrehturbo.game.PlayerGender
 import com.tgcstudio.hojrehturbo.game.PlayerProfileData
@@ -28,10 +30,12 @@ import kotlinx.coroutines.launch
 fun AuthScreen(onAuthenticated: (PlayerProfileData) -> Unit) {
     var isRegister by remember { mutableStateOf(true) }
     var username by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var gender by remember { mutableStateOf(PlayerGender.MALE) }
     var loading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var showForgotDialog by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -65,7 +69,7 @@ fun AuthScreen(onAuthenticated: (PlayerProfileData) -> Unit) {
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
-                    label = { Text("نام کاربری (انگلیسی)", color = Color.White) },
+                    label = { Text(if (isRegister) "نام کاربری (انگلیسی)" else "نام کاربری یا ایمیل", color = Color.White) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -75,6 +79,24 @@ fun AuthScreen(onAuthenticated: (PlayerProfileData) -> Unit) {
                         unfocusedBorderColor = Color(0xFF80CBC4)
                     )
                 )
+
+                if (isRegister) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it },
+                        label = { Text("ایمیل (برای بازیابی رمز عبور)", color = Color.White) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color(0xFFFFD54F),
+                            unfocusedBorderColor = Color(0xFF80CBC4)
+                        )
+                    )
+                }
+
                 Spacer(Modifier.height(10.dp))
 
                 OutlinedTextField(
@@ -91,6 +113,19 @@ fun AuthScreen(onAuthenticated: (PlayerProfileData) -> Unit) {
                         unfocusedBorderColor = Color(0xFF80CBC4)
                     )
                 )
+
+                if (!isRegister) {
+                    Spacer(Modifier.height(6.dp))
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        Text(
+                            text = "فراموشی رمز عبور؟",
+                            color = Color(0xFF80CBC4),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable { showForgotDialog = true }
+                        )
+                    }
+                }
 
                 if (isRegister) {
                     Spacer(Modifier.height(14.dp))
@@ -123,7 +158,8 @@ fun AuthScreen(onAuthenticated: (PlayerProfileData) -> Unit) {
                 errorMsg?.let {
                     Spacer(Modifier.height(10.dp))
                     val farsiError = when {
-                        it.contains("3+") -> "نام کاربری حداقل ۳ حرف و رمز عبور حداقل ۴ حرف باشد"
+                        it.contains("3+") -> "نام کاربری حداقل 3 حرف و رمز عبور حداقل 4 حرف باشد"
+                        it.contains("Invalid email") -> "لطفاً یک ایمیل معتبر وارد کنید"
                         it.contains("taken") -> "این نام کاربری قبلاً انتخاب شده است"
                         it.contains("Invalid") -> "نام کاربری یا رمز عبور اشتباه است"
                         else -> "خطا در اتصال به سرور، اینترنت را بررسی کنید"
@@ -138,7 +174,7 @@ fun AuthScreen(onAuthenticated: (PlayerProfileData) -> Unit) {
                         loading = true
                         errorMsg = null
                         scope.launch {
-                            val res = SupabaseClient.loginOrRegister(username, password, gender, isRegister)
+                            val res = SupabaseClient.loginOrRegister(username, password, gender, isRegister, email)
                             loading = false
                             res.onSuccess { onAuthenticated(it) }
                                 .onFailure { errorMsg = it.message }
@@ -166,6 +202,80 @@ fun AuthScreen(onAuthenticated: (PlayerProfileData) -> Unit) {
                         errorMsg = null
                     }
                 )
+            }
+        }
+
+        if (showForgotDialog) {
+            var resetEmail by remember { mutableStateOf("") }
+            var resetStatus by remember { mutableStateOf<String?>(null) }
+            var resetting by remember { mutableStateOf(false) }
+
+            Dialog(onDismissRequest = { showForgotDialog = false }) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFA183C3E))
+                            .border(2.dp, Color(0xFFD4A253), RoundedCornerShape(20.dp))
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("بازیابی رمز عبور", color = Color(0xFFFFD54F), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "ایمیل حساب خود را وارد کنید تا لینک بازیابی ارسال شود:",
+                            color = Color(0xFFB2DFDB),
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = resetEmail,
+                            onValueChange = { resetEmail = it },
+                            label = { Text("ایمیل شما", color = Color.White) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color(0xFFFFD54F),
+                                unfocusedBorderColor = Color(0xFF80CBC4)
+                            )
+                        )
+                        resetStatus?.let {
+                            Spacer(Modifier.height(8.dp))
+                            Text(it, color = Color(0xFFFFE082), fontSize = 12.sp, textAlign = TextAlign.Center)
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = {
+                                resetting = true
+                                resetStatus = null
+                                scope.launch {
+                                    val r = SupabaseClient.requestPasswordReset(resetEmail)
+                                    resetting = false
+                                    resetStatus = r.fold(
+                                        onSuccess = { it },
+                                        onFailure = { "خطا در ارسال ایمیل بازیابی. ایمیل را بررسی کنید." }
+                                    )
+                                }
+                            },
+                            enabled = !resetting && resetEmail.contains("@"),
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB300))
+                        ) {
+                            Text(if (resetting) "در حال ارسال..." else "ارسال لینک بازیابی", color = Color(0xFF1B1B1B), fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "بستن",
+                            color = Color(0xFFE6C8A0),
+                            fontSize = 13.sp,
+                            modifier = Modifier.clickable { showForgotDialog = false }
+                        )
+                    }
+                }
             }
         }
     }

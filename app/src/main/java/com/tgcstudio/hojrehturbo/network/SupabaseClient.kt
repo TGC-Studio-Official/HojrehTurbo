@@ -14,7 +14,8 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 object SupabaseClient {
-    private const val BASE_URL = "https://thowyglvcnplnothnrte.supabase.co/rest/v1/players"
+    private const val SUPABASE_ROOT = "https://thowyglvcnplnothnrte.supabase.co"
+    private const val BASE_URL = "$SUPABASE_ROOT/rest/v1/players"
     private const val API_KEY = "sb_publishable_4lCy9HUyRfMH1DmLhGxOrQ_zaP_IEKj"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
@@ -32,10 +33,12 @@ object SupabaseClient {
         username: String,
         password: String,
         gender: PlayerGender,
-        isRegister: Boolean
+        isRegister: Boolean,
+        email: String = ""
     ): Result<PlayerProfileData> = withContext(Dispatchers.IO) {
         try {
             val cleanUser = username.trim().lowercase()
+            val cleanEmail = email.trim().lowercase()
             val passHash = hashPassword(password)
 
             if (cleanUser.length < 3 || password.length < 4) {
@@ -43,8 +46,12 @@ object SupabaseClient {
             }
 
             if (isRegister) {
+                if (cleanEmail.isNotEmpty() && !cleanEmail.contains("@")) {
+                    return@withContext Result.failure(Exception("Invalid email format"))
+                }
                 val payload = JSONObject().apply {
                     put("username", cleanUser)
+                    if (cleanEmail.isNotEmpty()) put("email", cleanEmail)
                     put("password_hash", passHash)
                     put("gender", gender.name)
                     put("total_credits", 0)
@@ -76,7 +83,9 @@ object SupabaseClient {
                     Result.success(parseProfile(arr.getJSONObject(0)))
                 }
             } else {
-                val url = "$BASE_URL?username=eq.$cleanUser&password_hash=eq.$passHash&select=*"
+                // Allow login with either username or email
+                val filter = if (cleanUser.contains("@")) "email=eq.$cleanUser" else "username=eq.$cleanUser"
+                val url = "$BASE_URL?$filter&password_hash=eq.$passHash&select=*"
                 val req = Request.Builder()
                     .url(url)
                     .addHeader("apikey", API_KEY)
@@ -94,6 +103,32 @@ object SupabaseClient {
                         return@withContext Result.failure(Exception("Invalid username or password"))
                     }
                     Result.success(parseProfile(arr.getJSONObject(0)))
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(Exception("Network error: ${e.message ?: "Check internet"}"))
+        }
+    }
+
+    suspend fun requestPasswordReset(email: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val cleanEmail = email.trim().lowercase()
+            if (!cleanEmail.contains("@") || cleanEmail.length < 5) {
+                return@withContext Result.failure(Exception("Invalid email"))
+            }
+            // Calls Supabase Auth recovery endpoint (works once Auth emails are enabled in Supabase dashboard)
+            val payload = JSONObject().apply { put("email", cleanEmail) }
+            val req = Request.Builder()
+                .url("$SUPABASE_ROOT/auth/v1/recover")
+                .addHeader("apikey", API_KEY)
+                .addHeader("Authorization", "Bearer $API_KEY")
+                .post(payload.toString().toRequestBody(JSON_MEDIA))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    Result.success("لینک بازیابی رمز عبور به ایمیل شما ارسال شد.")
+                } else {
+                    Result.failure(Exception("Reset failed (${resp.code})"))
                 }
             }
         } catch (e: Exception) {
