@@ -876,9 +876,9 @@ fun MainMenuScreen(
                         ) {
                             BoosterType.entries.forEach { b ->
                                 val curLvl = economy.boosterLevels[b] ?: 0
-                                val levelLocked = playerLevel < b.minPlayerLevel
+                                val levelLocked = level < b.minPlayerLevel
                                 val titleLocked = curLvl >= maxAllowedBoosterLevel && curLvl < 10
-                                val cost = b.upgradeCostForNext(curLvl)
+                                val cost = (curLvl + 1) * 50
                                 val canBuy = !levelLocked && !titleLocked && curLvl < 10 && economy.coins >= cost
 
                                 Row(
@@ -896,7 +896,7 @@ fun MainMenuScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        AssetImage(name = b.iconRes, modifier = Modifier.size(40.dp))
+                                        AssetImage(name = b.iconName, modifier = Modifier.size(40.dp))
                                         Column {
                                             Text(
                                                 text = "${b.titleFa} (سطح ${curLvl.toPersianDigits()})",
@@ -915,7 +915,7 @@ fun MainMenuScreen(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(if (canBuy) Color(0xFFFFB300) else Color(0x44FFFFFF))
-                                            .clickable(enabled = canBuy) { onUpgradeBooster(b) }
+                                            .clickable(enabled = canBuy) { onUpgradeOrBuyBooster(b) }
                                             .padding(horizontal = 10.dp, vertical = 6.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -1406,9 +1406,6 @@ fun MainMenuScreen(
             }
         }
     }
-}
-
-
 }
 
 @Composable
