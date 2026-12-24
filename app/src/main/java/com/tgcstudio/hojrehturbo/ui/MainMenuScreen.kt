@@ -957,8 +957,6 @@ fun MainMenuScreen(
                     }
                 }
             }
-                }
-            }
 
             "shop" -> {
                 BazaarModalDialog(
