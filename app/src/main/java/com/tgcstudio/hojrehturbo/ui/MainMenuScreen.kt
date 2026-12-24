@@ -1404,6 +1404,8 @@ fun MainMenuScreen(
     }
 }
 
+}
+
 @Composable
 private fun BazaarModalDialog(
     title: String,
