@@ -862,7 +862,11 @@ fun MainMenuScreen(
                     onDismiss = { activeModal = null }
                 ) {
                     val boosterScroll = rememberScrollState()
-                    Box(modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 340.dp)
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -870,69 +874,69 @@ fun MainMenuScreen(
                                 .verticalScroll(boosterScroll),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                        BoosterType.entries.forEach { b ->
-                            val curLvl = economy.boosterLevels[b] ?: 0
-                            val levelLocked = level < b.minPlayerLevel
-                            val titleLocked = curLvl >= maxAllowedBoosterLevel && curLvl < 10
-                            val cost = b.upgradeCostFromLevel(curLvl)
-                            val curDur = if (curLvl > 0) "${b.durationForLevel(curLvl).toPersianSec()} ثانیه" else "قفل"
-                            val nextDur = if (curLvl < 10) "${b.durationForLevel(curLvl + 1).toPersianSec()} ثانیه" else "حداکثر"
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xAA0E2C2F))
-                                    .border(1.dp, Color(0xFFD99B52), RoundedCornerShape(12.dp))
-                                    .padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AssetImage(
-                                    name = b.iconName,
-                                    modifier = Modifier.size(44.dp),
-                                    fallbackLabel = b.fallbackEmoji
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${b.titleFa} (سطح ${curLvl.toPersianDigits()}/10)",
-                                        color = Color(0xFFFFE082),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp
-                                    )
-                                    Text(text = b.descFa, color = Color(0xFFE0F2F1), fontSize = 11.sp)
-                                    Text(
-                                        text = "مدت: $curDur ← $nextDur",
-                                        color = Color(0xFF80CBC4),
-                                        fontSize = 11.sp
-                                    )
-                                }
-                                Spacer(Modifier.width(6.dp))
+                            BoosterType.entries.forEach { b ->
+                                val curLvl = economy.boosterLevels[b] ?: 0
+                                val levelLocked = playerLevel < b.minPlayerLevel
+                                val titleLocked = curLvl >= maxAllowedBoosterLevel && curLvl < 10
+                                val cost = b.upgradeCostForNext(curLvl)
                                 val canBuy = !levelLocked && !titleLocked && curLvl < 10 && economy.coins >= cost
-                                Box(
+
+                                Row(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (canBuy) Color(0xFFD99B52) else Color(0xFF37474F))
-                                        .then(if (canBuy) Modifier.clickable { onUpgradeOrBuyBooster(b) } else Modifier)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    contentAlignment = Alignment.Center
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xAA0A1D1F))
+                                        .border(1.dp, Color(0x66D99B52), RoundedCornerShape(12.dp))
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text(
-                                        text = when {
-                                            levelLocked -> "سطح ${b.minPlayerLevel.toPersianDigits()}+"
-                                            curLvl >= 10 -> "تکمیل"
-                                            titleLocked -> "ارتقای مقام"
-                                            curLvl == 0 -> "باز کردن\n${cost.toPersianDigits()} سکه"
-                                            else -> "ارتقا\n${cost.toPersianDigits()} سکه"
-                                        },
-                                        color = if (canBuy) Color(0xFF1B1B1B) else Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp,
-                                        textAlign = TextAlign.Center
-                                    )
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        AssetImage(name = b.iconRes, modifier = Modifier.size(40.dp))
+                                        Column {
+                                            Text(
+                                                text = "${b.titleFa} (سطح ${curLvl.toPersianDigits()})",
+                                                color = Color(0xFFFFE082),
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp
+                                            )
+                                            Text(
+                                                text = b.descFa,
+                                                color = Color(0xFFD7CCC8),
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (canBuy) Color(0xFFFFB300) else Color(0x44FFFFFF))
+                                            .clickable(enabled = canBuy) { onUpgradeBooster(b) }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = when {
+                                                levelLocked -> "سطح ${b.minPlayerLevel.toPersianDigits()}+"
+                                                curLvl >= 10 -> "تکمیل"
+                                                titleLocked -> "ارتقای مقام"
+                                                curLvl == 0 -> "باز کردن\n${cost.toPersianDigits()} سکه"
+                                                else -> "ارتقا\n${cost.toPersianDigits()} سکه"
+                                            },
+                                            color = if (canBuy) Color(0xFF1B1B1B) else Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
                                 }
                             }
                         }
+
                         if (boosterScroll.maxValue > 0) {
                             val fraction = (boosterScroll.value.toFloat() / boosterScroll.maxValue.toFloat()).coerceIn(0f, 1f)
                             Box(
