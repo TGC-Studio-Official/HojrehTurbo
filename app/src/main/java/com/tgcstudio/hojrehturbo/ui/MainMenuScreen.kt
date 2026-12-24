@@ -957,6 +957,8 @@ fun MainMenuScreen(
                     }
                 }
             }
+                }
+            }
 
             "shop" -> {
                 BazaarModalDialog(
@@ -1404,7 +1406,6 @@ fun MainMenuScreen(
     }
 }
 
-}
 
 @Composable
 private fun BazaarModalDialog(
